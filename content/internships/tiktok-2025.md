@@ -1,6 +1,6 @@
 ---
 title: "TikTok (Summer 2025)"
-tags: [internship, tiktok, ml-engineering, data-engineering]
+tags: [internship, tiktok, data-engineering]
 draft: true
 ---
 

@@ -21,7 +21,9 @@ flowchart LR
     E --> F["Streamed tokens"]
 ```
 
-## Batching
+
+
+## Scheduling
 
 ### Static batching
 
@@ -29,27 +31,23 @@ flowchart LR
 
 ### Continuous batching
 
-## Scheduling
-
-### Admission control
-
-### Preemption
-
 ### Chunked prefill
 
-## Memory Management
+## KV cache
 
 ### PagedAttention
 
-### KV cache eviction and offloading
+### Prefix caching
 
-## Routing and Scaling
+## Sampling
 
-### Prefix-aware routing
+### Structured outputs
 
-### Autoscaling
+### Speculative decoding
 
-### Multi-LoRA serving
+## Model
+
+### Multi GPU serving
 
 ## Serving Frameworks
 
