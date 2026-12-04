@@ -98,8 +98,7 @@ Each adapter only gets about 1 token per step, so the kernels spend most of thei
 
 ## Mixed ranks in a batch
 
-Real adapter catalogs mix ranks, so we test whether a single `r=64` adapter slows down the `r=8` adapters on the same server.
-We set `max_lora_rank = 64` with 32 slots and concurrency 64, then compare 4 pools of 32 adapters each.
+We will also test whether a single `r=64` adapter slows down the `r=8` adapters on the same server. Setting `max_lora_rank = 64` with 32 slots and concurrency 64, then compare 4 pools of 32 adapters each.
 
 ![[images/multi-lora-mixed-rank.png]]
 *vLLM stays flat because it runs every adapter at rank 64.*
@@ -209,7 +208,6 @@ We pin the 4 most popular adapters out of 8 slots.
 ![[images/multi-lora-pinning.png]]
 *The 4 most popular adapters vs the other 96, with and without pinning.*
 
-The hot adapters never wait for a slot.
 The other 96 adapters now compete for 4 dynamic slots instead of 8, so their median wait rises from 7.1 s to 11.6 s and total throughput drops 18.9%.
 Pinning makes sense for a few tenants with strict SLAs, as long as the other tenants can absorb a slower tail.
 
