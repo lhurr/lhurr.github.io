@@ -21,17 +21,16 @@ tags:
 
 Say you fine-tune 1 base model for 100 customers or tasks with LoRA.
 The naive way to serve them is 1 GPU replica per fine-tuned model, which means paying for 100 copies of the same 16 GB of base weights.
-The alternative is dynamic multi-LoRA serving: keep 1 copy of the base model on the GPU and apply each request's small adapter on the fly, so 1 batch can contain requests for many different adapters.
+A clever alternative is dynamic multi-LoRA serving: keep 1 copy of the base model on the GPU and apply each request's small adapter on the fly, so that 1 batch can contain requests for many different adapters.
 
 In this blog, we compare 4 setups to see how well this works in practice:
 
 1. **vLLM** with its Punica-style LoRA kernels
 2. **SGLang**, with both its `triton` and `csgmv` LoRA backends
 3. **Naive Hugging Face PEFT**, a server that groups requests by adapter and switches adapters between sub-batches
-4. **Merged single adapter**, where the adapter is folded into the base weights, as the zero-overhead upper bound
+4. **Merged single adapter**, where the adapter is folded into the base weights
 
-Most experiments use Llama-3.1-8B-Instruct, with scaling runs on Qwen3-8B, Qwen3-14B and Qwen3-32B-FP8.
-Every number is the median of 3 runs (20 trials for the load-latency tests).
+Most experiments runs with LLaMA 3.1 8B, Qwen3-8B, Qwen3-14B and Qwen3-32B-FP8.
 
 ### Key takeaways
 
@@ -46,14 +45,13 @@ Every number is the median of 3 runs (20 trials for the load-latency tests).
 
 ## Setup
 
-All timing runs used a single idle H100 GPU (80 GB), with plenty of host RAM and a local disk.
-vLLM and SGLang ran with the same settings: bf16, 4,096 max context, 90% GPU memory utilisation, same tokenizer, and prefix/radix caching off (turned on separately in the ablations).
-Every run used the same streaming async client and discarded a warmup period before measuring.
+All timing runs used a single idle H100 GPU (80 GB), with plenty of host RAM.
+vLLM and SGLang ran with the same settings: bf16, 4,096 max context, same tokenizer, and prefix/radix caching off.
 
-We trained 13 real bf16 adapters over 6 domains (Medical, Legal, Finance, Text-to-SQL, Math, Customer Support) across `r = 8, 16, 64` and both target-module settings.
-The file sizes match the theoretical bf16 sizes within 1.1%:
 
-| Adapter | Trainable params | Measured size | Theoretical bf16 |
+We trained 13 bf16 adapters over 6 domains (Medical, Legal, Finance, Text-to-SQL, Math, Customer Support) across `r = 8, 16, 64` and both target-module settings.
+
+| Adapter | Trainable params | Size | Theoretical bf16 |
 |---|---:|---:|---:|
 | `r=8`, `attn-only` | 6.8M | 13.7 MB | 13.6 MB |
 | `r=16`, `attn-only` | 13.6M | 27.3 MB | 27.0 MB |
@@ -62,13 +60,7 @@ The file sizes match the theoretical bf16 sizes within 1.1%:
 | `r=64`, `attn-only` | 54.5M | 109.1 MB | 109.0 MB |
 | `r=64`, `all-linear` | 167.8M | 335.6 MB | 336.0 MB |
 
-For the scale tests (up to 1,000 adapters) we generated 1,192 synthetic adapters with random weights of the same shapes.
-
-Before timing anything, we checked that the engines produce the right outputs.
-We compared greedy 64-token generations from vLLM, SGLang `triton` and SGLang `csgmv` against `transformers + PEFT` on 20 prompts for 3 adapters.
-Text-to-SQL matched 100% verbatim everywhere.
-Math and Customer Support matched 85-95% over the first 16 tokens and 65-75% through token 64, with the late differences coming from bf16 accumulation order.
-SGLang's 2 backends matched each other on all 60 prompts.
+For the scale tests (up to 1,000 adapters) we generated 1k+ synthetic adapters with random weights of the same shapes.
 
 ## Cost of a single adapter
 
@@ -423,19 +415,12 @@ Slower decode means each request holds its adapter slot longer, so the same 8-sl
 1. **Pick the engine by adapter mix.**
    SGLang `csgmv` if batches regularly mix 8+ adapters, the catalog has mixed ranks, or multi-tenant tail TTFT is the main constraint.
    vLLM if most traffic hits the base model (0.2% idle LoRA tax vs 10.6%), each replica serves 1-4 adapters, or the catalog is bigger than host RAM and needs automatic disk-to-RAM eviction.
-   Avoid SGLang `triton` for `r=64`.
-2. **Train at `r=16` instead of `r=8`.**
-   On an H100, `r=8` buys no speed.
-   On vLLM, put `r=64` adapters on their own replicas so they don't set `max_lora_rank` for everyone.
-3. **Size GPU slots to the number of active adapters.**
+2. **Size GPU slots to the number of active adapters, and route by adapter.**
    For 100 skewed `r=16` adapters, 16-32 slots cost only 1.3-2.7 GB of GPU memory, which barely touches the KV cache.
    For uniform traffic over many adapters, more slots won't fix it; route by adapter at the load balancer so each replica sees a smaller active set (`N=10` held 14 req/s of goodput vs 4 req/s for `N=100`).
-4. **Keep adapters in pinned host RAM.**
+3. **Keep adapters in pinned host RAM.**
    100 `r=16` adapters take 8.4 GB of RAM and avoid 300+ ms disk stalls.
    A slot miss from RAM costs about 13-16 ms of TTFT.
-5. **Pin sparingly.**
-   Use it only for strict-SLA tenants, and keep pinned slots at or below half the pool so cold adapters still get through.
-6. **Never turn off CUDA graphs** for multi-LoRA serving.
 
 ## References
 
