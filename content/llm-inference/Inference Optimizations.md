@@ -30,7 +30,7 @@ During prefill, the KV cache is constructed, which is a key and value pair for e
 The caches live somewhere in the memory hierarchy, and each tier trades speed for capacity. When the cache outgrows fast VRAM (G1), it can be offloaded down to slower but larger tiers (host RAM, SSD).
 
 Places to store KV cache:
-![[memory-hierarchy.jpeg]]
+![[images/memory-hierarchy.jpeg]]
 *Memory hierarchy: fast and small at the top (GPU VRAM), slower and larger toward the bottom.*
 
 ### KV cache

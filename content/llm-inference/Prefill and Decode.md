@@ -91,7 +91,7 @@ Here, $\alpha$ controls the length penalty.
 ### Temperature
 Temperature controls the diversity of text generated, a low temperature results in more deterministic and repetitive texts, while higher results in more diversity. The token distribution is more uniform at higher temperatures.
 
-![[temperature-softmax.png]]
+![[images/temperature-softmax.png]]
 *Low temperature sharpens the softmax into a peaked distribution; high temperature flattens it toward uniform. ([source](https://nipunbatra.github.io/blog/posts/2025-07-09-temperature-softmax.html))*
 
 ### Top-k
