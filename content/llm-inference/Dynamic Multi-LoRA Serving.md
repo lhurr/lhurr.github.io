@@ -33,17 +33,6 @@ In this blog, we compare 4 setups to see how well this works in practice:
 
 Most experiments runs with LLaMA 3.1 8B, Qwen3-8B, Qwen3-14B and Qwen3-32B-FP8.
 
-### Key takeaways
-
-1. **A single GPU can serve many fine-tuned versions of a model at once.**
-   With 64 different adapters in the same batch, SGLang keeps 98% of its speed.
-   A naive server that handles 1 adapter at a time drops to about 3% of its speed.
-2. **GPU space for adapters runs out long before GPU compute does.**
-   With 100 adapters sharing 8 spots on the GPU, the slowest requests wait about 20 s for a spot to free up, even though the GPU itself is far from busy.
-   When a few adapters get most of the traffic, about 7× more requests finish on time.
-3. **Sending a request to the wrong adapter is often worse than using none.**
-   Text-to-SQL accuracy drops from 62% with the right adapter to 11.5% with the Legal adapter, well below the 44% the base model scores on its own.
-
 ## Setup
 
 All timing runs used a single idle H100 GPU (80 GB), with plenty of host RAM.
@@ -142,39 +131,6 @@ SGLang's throughput stays flat with slot count until KV runs out.
 Both engines use statically partitioned slot pools, each slot sized for the max rank.
 If most of your adapters are `r=8` and a few are `r=64`, up to 87.5% of the reserved adapter memory sits empty.
 S-LoRA avoids this by putting adapter weights and KV blocks in a single paged memory pool, which costs some extra indexing but gives the KV cache whatever the adapters aren't using.
-
-## Cold starts and tiered loading
-
-When a request needs an adapter that isn't on the GPU, it pays for every storage tier between where the adapter lives and the GPU slot:
-
-```mermaid
-flowchart LR
-    H["Remote storage<br/>(Hugging Face Hub)"] --> D["Local disk"]
-    D --> R["Host RAM<br/>(CPU adapter cache)"]
-    R --> G["GPU slot"]
-    G --> B["Mixed batch<br/>prefill + decode"]
-```
-
-We timed each hop over 20 trials.
-
-![[images/multi-lora-cold-start.png]]
-*Log scale, so each gridline is 10× longer.*
-
-Copying from regular (pageable) RAM is about 4× slower than from pinned RAM, because CUDA has to copy it through a pinned buffer first.
-A cold disk read is about 80× slower than the pinned copy, and the OS page cache only helps if the file was read recently.
-Hub downloads also vary a lot, from 390 ms to over 1 s across trials.
-
-Inside the engines, we compared time to first token with the adapter already on the GPU versus waiting in the CPU cache:
-
-| Adapter | vLLM TTFT (on GPU / in CPU cache) | SGLang TTFT (on GPU / in CPU cache) |
-|---|---:|---:|
-| `r=8` attn | 21 / 29 ms | 40 / 46 ms |
-| `r=16` all | 21 / 34 ms | 40 / 56 ms |
-| `r=64` all | 21 / 37 ms | 40 / 89 ms |
-
-A GPU slot miss costs 13 ms on vLLM and 16 ms on SGLang for the 84 MB adapter.
-As long as the adapter is already in host RAM, a slot miss is cheap.
-A cold disk read costs roughly 20× more.
 
 ## Multi-tenant traffic
 
@@ -306,6 +262,17 @@ Slower decode means each request holds its adapter slot longer, so the same 8-sl
    Each server then juggles fewer adapters, so requests wait less for a GPU slot: 10 adapters per server kept about 13 req/s on time, 100 kept about 4.
 3. **Keep adapters in RAM, not on disk.**
    100 adapters fit in about 8 GB of RAM, and loading one from RAM takes about 15 ms instead of 300+ ms from disk.
+
+## Key takeaways
+
+1. **A single GPU can serve many fine-tuned versions of a model at once.**
+   With 64 different adapters in the same batch, SGLang keeps 98% of its speed.
+   A naive server that handles 1 adapter at a time drops to about 3% of its speed.
+2. **GPU space for adapters runs out long before GPU compute does.**
+   With 100 adapters sharing 8 spots on the GPU, the slowest requests wait about 20 s for a spot to free up, even though the GPU itself is far from busy.
+   When a few adapters get most of the traffic, about 7× more requests finish on time.
+3. **Sending a request to the wrong adapter is often worse than using none.**
+   Text-to-SQL accuracy drops from 62% with the right adapter to 11.5% with the Legal adapter, well below the 44% the base model scores on its own.
 
 ## References
 
