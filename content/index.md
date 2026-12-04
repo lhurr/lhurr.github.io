@@ -2,7 +2,7 @@
 title: Welcome
 ---
 
-Hi, I'm **Lim Hur**, a software engineer based in Singapore!
+Hi, I'm **Lim Hur**, a ML & software enthusiast based in Singapore!
 
 This is a place to keep track of what I'm learning. Its mostly:
 
