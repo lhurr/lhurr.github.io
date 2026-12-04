@@ -1,5 +1,6 @@
 ---
 title: Dynamic Multi-LoRA Serving
+description: How well a single GPU serves many LoRA adapters at once, benchmarked across vLLM, SGLang and naive PEFT.
 tags:
   - ml
   - llm
@@ -406,15 +407,13 @@ Slower decode means each request holds its adapter slot longer, so the same 8-sl
 
 ## Production recommendations
 
-1. **Pick the engine by adapter mix.**
-   SGLang `csgmv` if batches regularly mix 8+ adapters, the catalog has mixed ranks, or multi-tenant tail TTFT is the main constraint.
-   vLLM if most traffic hits the base model (0.2% idle LoRA tax vs 10.6%), each replica serves 1-4 adapters, or the catalog is bigger than host RAM and needs automatic disk-to-RAM eviction.
-2. **Size GPU slots to the number of active adapters, and route by adapter.**
-   For 100 skewed `r=16` adapters, 16-32 slots cost only 1.3-2.7 GB of GPU memory, which barely touches the KV cache.
-   For uniform traffic over many adapters, more slots won't fix it; route by adapter at the load balancer so each replica sees a smaller active set (`N=10` held 14 req/s of goodput vs 4 req/s for `N=100`).
-3. **Keep adapters in pinned host RAM.**
-   100 `r=16` adapters take 8.4 GB of RAM and avoid 300+ ms disk stalls.
-   A slot miss from RAM costs about 13-16 ms of TTFT.
+1. **Pick the engine by how many adapters you mix.**
+   Use SGLang `csgmv` when batches often mix many adapters or ranks.
+   Use vLLM when most requests skip adapters or each server handles only a few.
+2. **Send each adapter's traffic to the same servers.**
+   Each server then juggles fewer adapters, so requests wait less for a GPU slot: 10 adapters per server kept about 14 req/s on time, 100 kept about 4.
+3. **Keep adapters in RAM, not on disk.**
+   100 adapters fit in about 8 GB of RAM, and loading one from RAM takes about 15 ms instead of 300+ ms from disk.
 
 ## References
 
