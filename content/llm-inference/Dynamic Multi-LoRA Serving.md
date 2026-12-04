@@ -35,12 +35,12 @@ Most experiments runs with LLaMA 3.1 8B, Qwen3-8B, Qwen3-14B and Qwen3-32B-FP8.
 
 ## Setup
 
-All timing runs used a single idle H100 GPU (80 GB), with plenty of host RAM.
-vLLM and SGLang ran with the same settings: bf16, 4,096 max context, same tokenizer, and prefix/radix caching off.
+All timing runs use a single idle H100 GPU (80 GB), with plenty of host RAM.
+vLLM and SGLang run with the same settings: bf16, 4,096 max context, same tokenizer, and prefix/radix caching off.
 
-We trained 13 bf16 adapters over 6 domains (Medical, Legal, Finance, Text-to-SQL, Math, Customer Support) across `r = 8, 16, 64` and both target-module settings.
+We train 13 bf16 adapters over 6 domains (Medical, Legal, Finance, Text-to-SQL, Math, Customer Support) across `r = 8, 16, 64` and both target-module settings.
 
-For the scale tests (up to 1,000 adapters) we generated 1k+ synthetic adapters with random weights of the same shapes.
+For the scale tests (up to 1,000 adapters) we generate 1k+ synthetic adapters with random weights of the same shapes.
 
 ## Cost of a single adapter
 
@@ -82,7 +82,7 @@ There are 2 takeaways here:
 
 ## Mixing many adapters in a batch
 
-We kept 64 requests in flight and spread them evenly across 1 to 64 different `r=16` adapters.
+We keep 64 requests in flight and spread them evenly across 1 to 64 different `r=16` adapters.
 
 ![[images/multi-lora-hetero-batching.png]]
 *All adapters are already on the GPU, so this shows batching cost only.*
@@ -98,8 +98,8 @@ Each adapter only gets about 1 token per step, so the kernels spend most of thei
 
 ## Mixed ranks in a batch
 
-Real adapter catalogs mix ranks, so we tested whether a single `r=64` adapter slows down the `r=8` adapters on the same server.
-We set `max_lora_rank = 64` with 32 slots and concurrency 64, then compared 4 pools of 32 adapters each.
+Real adapter catalogs mix ranks, so we test whether a single `r=64` adapter slows down the `r=8` adapters on the same server.
+We set `max_lora_rank = 64` with 32 slots and concurrency 64, then compare 4 pools of 32 adapters each.
 
 ![[images/multi-lora-mixed-rank.png]]
 *vLLM stays flat because it runs every adapter at rank 64.*
@@ -115,7 +115,7 @@ Otherwise a single `r=64` adapter forces every adapter on that replica to run at
 ## GPU adapter slots vs KV cache
 
 Reserving more GPU adapter slots means fewer swaps, but every slot takes GPU memory away from the [[Inference Optimizations#KV cache|KV cache]].
-We swept 1 to 64 slots at max rank 16 and 64 with a long-context workload (`2,048` input, `256` output, concurrency `128`), which needs about 295K KV tokens in flight.
+We sweep 1 to 64 slots at max rank 16 and 64 with a long-context workload (`2,048` input, `256` output, concurrency `128`), which needs about 295K KV tokens in flight.
 
 ![[images/multi-lora-slots-vs-kv.png]]
 *Solid lines are rank 16 slots, dotted lines rank 64.*
@@ -135,7 +135,7 @@ S-LoRA avoids this by putting adapter weights and KV blocks in a single paged me
 ## Multi-tenant traffic
 
 Closed-loop benchmarks find peak throughput, but production traffic arrives at its own rate whether the server is ready or not.
-So we sent Poisson request streams (`512` in, `128` out) at pools of `N = 10`, `100` and `1,000` `r=16` adapters sharing **8 GPU slots**, sweeping from 4 to 28 req/s over 4 popularity patterns:
+So we simulate Poisson request streams (`512` in, `128` out) at pools of `N = 10`, `100` and `1,000` `r=16` adapters sharing **8 GPU slots**, sweeping from 4 to 28 req/s over 4 popularity patterns:
 
 - **Zipf(1.5):** strongly skewed, a few hot adapters get most of the traffic
 - **Zipf(1.0):** moderately skewed
@@ -204,7 +204,7 @@ That is the correct behaviour, since the adapter changes the keys and values, bu
 ### Pinning hot adapters
 
 Pinning locks selected adapters into GPU slots so they are never evicted.
-We pinned the 4 most popular adapters out of 8 slots.
+We pin the 4 most popular adapters out of 8 slots.
 
 ![[images/multi-lora-pinning.png]]
 *The 4 most popular adapters vs the other 96, with and without pinning.*
@@ -216,13 +216,13 @@ Pinning makes sense for a few tenants with strict SLAs, as long as the other ten
 ## Quality and routing
 
 All the systems numbers assume each request reaches the right adapter.
-To see what that is worth, we evaluated the base model and all 6 real adapters live through vLLM on 200 held-out examples per domain, routing every domain's prompts through every adapter.
+To see what that is worth, we evaluate the base model and all 6 real adapters live through vLLM on 200 held-out examples per domain, routing every domain's prompts through every adapter.
 
 ![[images/multi-lora-routing-matrix.png]]
 *Most wrong-adapter cells score below the base model.*
 
 The matched adapter beats the base model on 5 of 6 domains, by +6.0 (Legal) up to +95.0 (Support intent accuracy).
-Math is the exception: 1 epoch of light SFT on 4,000 examples scored 4 points below Llama-3.1-8B-Instruct's own math tuning.
+Math is the exception: 1 epoch of light SFT on 4,000 examples scores 4 points below Llama-3.1-8B-Instruct's own math tuning.
 
 Misrouting often scores well below the base model:
 
@@ -235,7 +235,7 @@ So the router or request metadata that picks the adapter needs the same care as 
 
 ## Larger models
 
-We reran the single-adapter (`c=64`) and multi-tenant (`N=100`, 8 slots, `Zipf(1.0)`, 8 req/s) vLLM tests on Qwen3 models, each on a single H100.
+We rerun the single-adapter (`c=64`) and multi-tenant (`N=100`, 8 slots, `Zipf(1.0)`, 8 req/s) vLLM tests on Qwen3 models, each on a single H100.
 
 | Model | `r=16` adapter size | Base KV capacity | Base c=64 | Single LoRA c=64 | Zipf(1.0) @ 8 req/s (goodput / p99 TTFT) |
 |---|---:|---:|---:|---:|---:|
@@ -259,7 +259,7 @@ Slower decode means each request holds its adapter slot longer, so the same 8-sl
    Use SGLang `csgmv` when batches often mix many adapters or ranks.
    Use vLLM when most requests skip adapters or each server handles only a few.
 2. **Send each adapter's traffic to the same servers.**
-   Each server then juggles fewer adapters, so requests wait less for a GPU slot: 10 adapters per server kept about 13 req/s on time, 100 kept about 4.
+   Each server then juggles fewer adapters, so requests wait less for a GPU slot: 10 adapters per server keep about 13 req/s on time, 100 keep about 4.
 3. **Keep adapters in RAM, not on disk.**
    100 adapters fit in about 8 GB of RAM, and loading one from RAM takes about 15 ms instead of 300+ ms from disk.
 
