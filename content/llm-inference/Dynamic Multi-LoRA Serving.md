@@ -49,17 +49,7 @@ Most experiments runs with LLaMA 3.1 8B, Qwen3-8B, Qwen3-14B and Qwen3-32B-FP8.
 All timing runs used a single idle H100 GPU (80 GB), with plenty of host RAM.
 vLLM and SGLang ran with the same settings: bf16, 4,096 max context, same tokenizer, and prefix/radix caching off.
 
-
 We trained 13 bf16 adapters over 6 domains (Medical, Legal, Finance, Text-to-SQL, Math, Customer Support) across `r = 8, 16, 64` and both target-module settings.
-
-| Adapter | Trainable params | Size | Theoretical bf16 |
-|---|---:|---:|---:|
-| `r=8`, `attn-only` | 6.8M | 13.7 MB | 13.6 MB |
-| `r=16`, `attn-only` | 13.6M | 27.3 MB | 27.0 MB |
-| `r=8`, `all-linear` | 21.0M | 42.0 MB | 42.0 MB |
-| `r=16`, `all-linear` | 41.9M | 84.0 MB | 84.0 MB |
-| `r=64`, `attn-only` | 54.5M | 109.1 MB | 109.0 MB |
-| `r=64`, `all-linear` | 167.8M | 335.6 MB | 336.0 MB |
 
 For the scale tests (up to 1,000 adapters) we generated 1k+ synthetic adapters with random weights of the same shapes.
 
@@ -94,19 +84,6 @@ Enabling LoRA support costs vLLM 0.2% when requests hit the base model. On the o
 
 *Throughput in tok/s at `c=64` (64 requests in flight at once), with the drop vs each engine's own base model.*
 
-### Across concurrency (`r=16 all-linear`)
-
-| System | c=1 | c=8 | c=32 | c=64 | c=128 | c=256 |
-|---|---:|---:|---:|---:|---:|---:|
-| vLLM merged (upper bound) | 148.1 | 1,056 | 3,049 | 4,387 | 5,579 | 6,352 |
-| vLLM base | 148.0 | 1,056 | 3,052 | 4,363 | 5,563 | 6,319 |
-| SGLang base | 144.6 | 1,011 | 2,893 | 4,123 | 5,091 | 5,738 |
-| vLLM LoRA | 110.3 | 835 | 2,467 | 3,589 | 4,391 | 5,163 |
-| SGLang `csgmv` LoRA | 102.8 | 730 | 2,164 | 3,178 | 4,084 | 4,606 |
-| SGLang `triton` LoRA | 103.7 | 726 | 2,033 | 2,885 | 3,623 | 4,021 |
-
-*Throughput in tok/s. `c` = concurrency, the number of requests in flight at once.*
-
 There are 2 takeaways here:
 
 1. **A single adapter costs about 10-30% of throughput.**
@@ -121,13 +98,6 @@ To isolate the batching cost from swapping cost, we pre-allocated 64 GPU slots s
 ![[images/multi-lora-hetero-batching.png]]
 *Speed as more different adapters share the same batch. Every adapter is already on the GPU, so no loading time is included.*
 
-| System | k=1 | k=2 | k=4 | k=8 | k=16 | k=32 | k=64 | k=1 → 64 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| SGLang `csgmv` | 3,173 | 3,110 | 3,116 | 3,165 | 3,119 | 3,166 | 3,117 | -1.8% |
-| SGLang `triton` | 2,881 | 2,843 | 2,878 | 2,836 | 2,837 | 2,812 | 2,818 | -2.2% |
-| vLLM | 2,798 | 2,768 | 2,710 | 2,571 | 2,335 | 2,064 | 1,848 | -34.0% |
-| HF PEFT naive | 1,051 | 584 | 311 | 162 | 84 | 52 | 34 | -96.7% |
-
 **Naive PEFT** falls off roughly as $1/k$.
 Each adapter group gets its own forward pass, so with `k` groups the GPU streams all 16 GB of base weights `k` times per decode step while each sub-batch shrinks to `64 / k` requests.
 Decode is already [[Prefill and Decode#Decode|memory-bandwidth-bound]], so reading the weights `k` times costs close to `k` times as much.
@@ -137,27 +107,10 @@ At `k=64` it is 90.6× slower than SGLang `csgmv`.
 `csgmv` keeps the same chunked segmented layout no matter how many adapters are in the batch and stays within 1.8% of its single-adapter speed.
 
 **vLLM** declines steadily, losing 34% by `k=64`, where SGLang `csgmv` is 68.7% faster.
-(vLLM's `k=1` number here is lower than the `3,589` from the single-adapter section because this run reserves 64 slots, and vLLM gets slower as the slot count grows, which shows up again in the memory section below.)
+(vLLM starts lower here than in the single-adapter section, `2,798` vs `3,589 tok/s`, because this run reserves 64 slots, and vLLM gets slower as the slot count grows.)
 
-To see where the time goes, we profiled vLLM at `k=16`:
-
-| Kernel category | GPU time | Share |
-|---|---:|---:|
-| Base GEMMs (cuBLAS / CUTLASS) | 164.2 ms | 47.5% |
-| LoRA kernels (`_lora_expand` + `_lora_shrink`) | 145.4 ms | 42.1% |
-| Norm / activation / elementwise | 21.7 ms | 6.3% |
-| Attention (FlashAttention 3) | 14.2 ms | 4.1% |
-
-| Top kernels | Category | Launches | GPU time |
-|---|---|---:|---:|
-| `_lora_expand_kernel` (`(xA)B` add) | LoRA | 2,210 | 104.0 ms |
-| `nvjet_tst_256x152_64x4` (prefill GEMM) | Base GEMM | 64 | 45.3 ms |
-| `_lora_shrink_kernel` (`xA`) | LoRA | 2,193 | 41.3 ms |
-| `nvjet_tst_128x32_64x10` (decode GEMM) | Base GEMM | 480 | 41.2 ms |
-| `nvjet_tst_128x256_64x4` (prefill GEMM) | Base GEMM | 64 | 24.4 ms |
-
-At 16 adapters, vLLM's LoRA kernels already take 42.1% of GPU time, almost as much as every base matmul combined.
-The expand kernel takes 2.5× longer than shrink because it reads the wider `B` matrices and accumulates into the full hidden and MLP activations.
+Profiling vLLM at 16 adapters shows its LoRA kernels already take 42.1% of GPU time, almost as much as all base matmuls combined (47.5%).
+The expand kernel ($(xA)B$) takes 2.5× longer than the shrink kernel ($xA$) because it reads the wider `B` matrices and accumulates into the full hidden and MLP activations.
 By `k=64` the active adapters add up to `5.4 GB`, far more than fits in the GPU's on-chip cache, and each adapter averages 1 token per decode step, so each kernel block does very little useful work per byte it loads.
 
 ## Mixed ranks in a batch
@@ -184,17 +137,6 @@ We swept 1 to 64 slots at max rank 16 and 64 with a long-context workload (`2,04
 ![[images/multi-lora-slots-vs-kv.png]]
 *Left: KV cache capacity left after reserving adapter slots. Right: throughput on the long-context workload. Dotted lines are max rank 64.*
 
-| System and max rank | Metric | 1 slot | 8 slots | 32 slots | 64 slots | 1 → 64 |
-|---|---|---:|---:|---:|---:|---:|
-| vLLM `r=16` | KV capacity | 420K | 415K | 398K | 375K | -10.6% (-5.7 GB) |
-| vLLM `r=16` | tok/s | 2,447 | 2,399 | 2,199 | 1,913 | -21.8% |
-| vLLM `r=64` | KV capacity | 418K | 398K | 330K | 240K | -42.5% (-22.7 GB) |
-| vLLM `r=64` | tok/s | 2,304 | 2,241 | 1,977 | 1,310 | -43.1% |
-| SGLang `triton` `r=16` | KV capacity | 454K | 450K | 435K | 414K | -8.8% (-5.1 GB) |
-| SGLang `triton` `r=16` | tok/s | 2,167 | 2,155 | 2,173 | 2,172 | +0.2% |
-| SGLang `triton` `r=64` | KV capacity | 453K | 435K | 373K | 291K | -35.7% (-20.7 GB) |
-| SGLang `triton` `r=64` | tok/s | 1,249 | 1,253 | 1,253 | 1,202 | -3.8% |
-
 On Llama-3.1-8B in bf16, the KV cache costs 128 KB per token, and 1 `r=64 all-linear` slot costs about 336 MB, which is the same memory as roughly 2,600 tokens of KV.
 Reserving 64 of those slots takes 21-23 GB and cuts KV capacity by 36-43%.
 
@@ -219,24 +161,14 @@ flowchart LR
     G --> B["Mixed batch<br/>prefill + decode"]
 ```
 
-We timed each hop over 20 trials for all 6 adapter sizes.
+We timed each hop over 20 trials.
 
 ![[images/multi-lora-cold-start.png]]
 *Time per tier for an 84 MB `r=16 all-linear` adapter. Log scale, so each gridline is 10×.*
 
-| Adapter | Size | Cold disk → RAM | Warm cache → RAM | RAM → GPU (pageable) | RAM → GPU (pinned) |
-|---|---:|---:|---:|---:|---:|
-| `r=8` attn | 13.7 MB | 41.6 ms | 5.1 ms | 5.1 ms | 1.5 ms |
-| `r=16` attn | 27.3 MB | 124.3 ms | 12.4 ms | 6.5 ms | 1.6 ms |
-| `r=8` all | 42.0 MB | 133.9 ms | 18.2 ms | 10.9 ms | 2.6 ms |
-| `r=16` all | 84.0 MB | 316.3 ms | 27.3 ms | 16.7 ms | 4.0 ms |
-| `r=64` attn | 109.1 MB | 342.1 ms | 22.2 ms | 18.2 ms | 4.5 ms |
-| `r=64` all | 335.6 MB | 686.7 ms | 65.5 ms | 64.6 ms | 13.1 ms |
-
-For the 84 MB adapter, copying from pinned RAM to the GPU takes `4.0 ms`.
-Pageable memory is 4.1× slower (`16.7 ms`), because CUDA has to copy it through a pinned buffer first.
-Cold disk reads take `316 ms`, 78× longer than the pinned copy, and a warm OS page cache brings that down to `27 ms`.
-Downloading a 13.7 MB adapter from the Hugging Face Hub took a median of `699 ms` (range `390-1,074 ms`) before any local loading started.
+Copying from regular (pageable) RAM is about 4× slower than from pinned RAM, because CUDA has to copy it through a pinned buffer first.
+A cold disk read is about 80× slower than the pinned copy, and the OS page cache only helps if the file was read recently.
+Hub downloads also vary a lot, from 390 ms to over 1 s across trials.
 
 Inside the engines, we compared time to first token with the adapter already on the GPU versus waiting in the CPU cache:
 
@@ -265,49 +197,38 @@ Goodput counts requests that meet both `TTFT <= 1.0 s` and `TPOT <= 50 ms`.
 ![[images/multi-lora-traffic.png]]
 *SGLang `csgmv` with 100 adapters sharing 8 GPU slots. The dotted line on the left is perfect goodput; the one on the right is the 1 s TTFT SLO.*
 
-| Pattern | Offered RPS | vLLM goodput | vLLM p99 TTFT | vLLM p99 TPOT | SGLang `csgmv` goodput | SGLang p99 TTFT | SGLang p99 TPOT |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `Zipf(1.5)` | 4 | 3.78 | 0.36 s | 13.9 ms | 3.78 | 0.11 s | 12.5 ms |
-| `Zipf(1.5)` | 16 | 9.45 | 13.57 s | 24.8 ms | 9.80 | 6.82 s | 18.9 ms |
-| `Zipf(1.5)` | 28 | 13.95 | 33.93 s | 36.0 ms | 14.55 | 27.45 s | 31.7 ms |
-| `Zipf(1.0)` | 4 | 3.70 | 1.00 s | 14.9 ms | 3.75 | 0.67 s | 12.4 ms |
-| `Zipf(1.0)` | 16 | 4.06 | 20.07 s | 21.7 ms | 4.13 | 15.80 s | 17.1 ms |
-| `Zipf(1.0)` | 28 | 6.30 | 38.50 s | 32.6 ms | 6.46 | 32.00 s | 28.2 ms |
-| `Uniform` | 4 | 3.47 | 1.39 s | 15.2 ms | 3.72 | 1.01 s | 12.4 ms |
-| `Uniform` | 16 | 1.31 | 21.29 s | 18.3 ms | 1.38 | 18.85 s | 16.1 ms |
-| `Uniform` | 28 | 1.94 | 34.01 s | 22.2 ms | 1.86 | 31.52 s | 21.9 ms |
-| `Round-robin` | 8 | 0.49 | 21.54 s | 14.8 ms | 0.55 | 20.72 s | 13.1 ms |
-| `Round-robin` | 24 | 1.06 | 31.31 s | 18.7 ms | 1.08 | 31.15 s | 18.6 ms |
+| Pattern | vLLM goodput | vLLM p99 TTFT | SGLang `csgmv` goodput | SGLang p99 TTFT |
+|---|---:|---:|---:|---:|
+| `Zipf(1.5)` | 9.45 | 13.57 s | 9.80 | 6.82 s |
+| `Zipf(1.0)` | 4.06 | 20.07 s | 4.13 | 15.80 s |
+| `Uniform` | 1.31 | 21.29 s | 1.38 | 18.85 s |
+| `Round-robin` | 0.74 | 25.92 s | 0.76 | 25.32 s |
 
-*Goodput in req/s. The full sweep covers every 4 req/s step; only the low, middle and high points are shown here.*
+*All at 16 req/s offered load. Goodput in req/s.*
 
 Under uniform traffic at 16 req/s, p99 TPOT is only `16-18 ms`, a third of the 50 ms budget, so the GPU has plenty of compute left.
-Even so, p99 TTFT reaches `19-21 s`.
+Even so, the slowest requests wait around 20 s for their first token.
 
 The cause is slot turnover.
 Each 128-token request takes about `1.6 s` to finish, so an 8-slot pool can bring in at most about 5 new adapters per second.
 A request for a 9th adapter sits in the admission queue until 1 of the 8 active adapters has no requests left and its slot frees up.
-Under `Zipf(1.5)`, the top 8 adapters get roughly 80% of the traffic, so most requests land on an adapter that is already loaded, and goodput is 7.1× higher than uniform (`9.80` vs `1.38 req/s`).
+Under `Zipf(1.5)`, the top 8 adapters get roughly 80% of the traffic, so most requests land on an adapter that is already loaded, and goodput is 7.1× higher than uniform.
 
 SGLang `csgmv` beats vLLM at every load point.
-Its decode is about 20% faster, so slots drain sooner, which halves `Zipf(1.5)` p99 TTFT at 16 req/s (`6.82 s` vs `13.57 s`).
+Its decode is about 20% faster, so slots drain sooner, which halves `Zipf(1.5)` p99 TTFT at 16 req/s.
 
-### Pool size and CPU cache size
+### Pool size
 
-| Pool and CPU cache | System | 8 req/s (goodput / p99 TTFT) | 16 req/s (goodput / p99 TTFT) |
-|---|---|---:|---:|
-| `N=10`, CPU=16 | SGLang `csgmv` | 7.44 / 0.10 s | 13.95 / 1.75 s |
-| `N=10`, CPU=16 | vLLM | 7.42 / 0.28 s | 13.23 / 3.28 s |
-| `N=100`, CPU=16 | vLLM | 2.37 / 7.84 s | 3.94 / 21.27 s |
-| `N=100`, CPU=100 | vLLM | 2.71 / 6.26 s | 4.06 / 20.07 s |
-| `N=1000`, CPU=64 | vLLM | 1.02 / 14.85 s | 1.10 / 39.42 s |
-| `N=1000`, CPU=1000 | vLLM | 1.12 / 10.54 s | 1.25 / 34.41 s |
-| `N=1000`, CPU=1000 | SGLang `csgmv` | 1.30 / 8.09 s | 1.35 / 26.46 s |
+| Adapters in the pool | 8 req/s (goodput / p99 TTFT) | 16 req/s (goodput / p99 TTFT) |
+|---|---:|---:|
+| `N=10` | 7.42 / 0.28 s | 13.23 / 3.28 s |
+| `N=100` | 2.71 / 6.26 s | 4.06 / 20.07 s |
+| `N=1000` | 1.12 / 10.54 s | 1.25 / 34.41 s |
 
-*All runs use `Zipf(1.0)` and 8 GPU slots.*
+*vLLM, `Zipf(1.0)`, 8 GPU slots, with the CPU cache large enough to hold every adapter.*
 
-Shrinking the pool from 100 to 10 adapters takes goodput at 16 req/s from about 4 to about 14 req/s.
-A bigger CPU cache helps less, because once adapters are in RAM the 8 GPU slots are still the bottleneck.
+Shrinking the pool from 100 to 10 adapters more than triples goodput at 16 req/s.
+A bigger CPU cache helps less (about +11% throughput, see the ablations below), because once adapters are in RAM the 8 GPU slots are still the bottleneck.
 
 The 2 engines also manage host RAM differently.
 vLLM has a 3-tier cache that evicts unused adapters from RAM back to disk when `N` exceeds the CPU cache size.
@@ -315,25 +236,17 @@ SGLang needs host-RAM capacity of at least `N` and keeps every registered adapte
 
 ## Ablations
 
-Each row changes 1 setting on the `N = 100`, `Zipf(1.0)`, `16 req/s` workload.
-Overlap loading is the exception: it was tested on a high-churn round-robin setup with 4 GPU slots and 8 adapters, the most SGLang allows with its pinned-memory limit of 2× the GPU slots.
+Each row changes 1 vLLM setting on the `N = 100`, `Zipf(1.0)`, `16 req/s` workload.
 
 | Setting changed | Throughput | Change | p99 TTFT | Change | Why |
 |---|---:|---:|---:|---:|---|
-| vLLM: CUDA graphs on (vs eager) | 681 → 1,372 | +101.6% | 58.7 → 17.8 s | -69.7% | Removes CPU kernel-launch overhead on every decode step |
-| vLLM: CPU cache 100 (vs 8) | 1,247 → 1,380 | +10.7% | 21.3 → 17.5 s | -17.7% | Tail adapters no longer reload from disk |
-| vLLM: prefix caching on | 1,372 → 1,438 | +4.8% | 17.8 → 15.0 s | -15.4% | Reuses KV for repeated prompts on the same adapter |
-| SGLang: `csgmv` (vs `triton`) | 1,408 → 1,444 | +2.6% | 16.7 → 15.1 s | -10.0% | Better GPU occupancy on mixed batches |
-| SGLang `csgmv`: chunk 128 (vs 16) | 1,444 → 1,418 | -1.8% | 15.1 → 15.6 s | +3.7% | Bigger chunks waste padding when adapters have few tokens |
-| SGLang: radix cache on | 1,444 → 1,441 | -0.2% | 15.1 → 14.2 s | -6.0% | Reuses prompt prefixes, keyed by adapter |
-| SGLang: LRU eviction (vs FIFO, 4 slots) | 1,062 → 1,078 | +1.5% | 28.9 → 29.3 s | +1.7% | Slightly better slot reuse, goodput 1.36 → 1.49 req/s |
-| SGLang: overlap loading (4 slots, RR) | 1,240 → 1,239 | -0.1% | 33.0 → 33.1 s | +0.2% | Hiding a 4 ms copy doesn't matter in a 33 s queue |
-| SGLang: pin top-4 adapters (of 8 slots) | 1,447 → 1,174 | -18.9% | 15.0 → 23.2 s | +54.4% | See below |
+| CUDA graphs on (vs eager) | 681 → 1,372 | +101.6% | 58.7 → 17.8 s | -69.7% | Removes CPU kernel-launch overhead on every decode step |
+| CPU cache 100 (vs 8) | 1,247 → 1,380 | +10.7% | 21.3 → 17.5 s | -17.7% | Tail adapters no longer reload from disk |
+| Prefix caching on | 1,372 → 1,438 | +4.8% | 17.8 → 15.0 s | -15.4% | Reuses KV for repeated prompts on the same adapter |
 
 *Throughput in tok/s.*
 
 CUDA graphs are the biggest single win: turning them off halves throughput and more than triples p99 TTFT.
-Overlap loading does nothing here, which fits the cold-start numbers: the RAM-to-GPU copy is 4 ms, and the queue for a slot is 33 s.
 
 Both engines key their prefix/radix caches on `(adapter_id, prompt_tokens)`, so the same prompt routed to 2 different adapters never shares KV.
 That is the correct behaviour, since the adapter changes the keys and values, but it means [[Inference Optimizations#Prefix caching|prefix caching]] helps less as traffic spreads across more adapters.
@@ -346,13 +259,8 @@ We pinned the 4 most popular adapters out of 8 slots.
 ![[images/multi-lora-pinning.png]]
 *p99 TTFT for the 4 hottest adapters and the remaining 96, with and without pinning (SGLang `csgmv`, N=100, 8 slots, Zipf(1.0), 16 req/s).*
 
-| Adapter group | Unpinned p50 | Pinned p50 | Unpinned p99 | Pinned p99 | p99 change |
-|---|---:|---:|---:|---:|---:|
-| Hot top-4 | 0.05 s | 0.04 s | 12.25 s | 0.22 s | -98.2% (56× faster) |
-| Cold 96 | 7.12 s | 11.61 s | 15.21 s | 23.32 s | +53.3% |
-
-The hot adapters go from a 12 s tail to 0.22 s.
-The other 96 adapters now compete for 4 dynamic slots instead of 8, so their p99 gets 53% worse and total throughput drops 18.9%.
+The hot adapters never wait for a slot.
+The other 96 adapters now compete for 4 dynamic slots instead of 8, so their median wait rises from 7.1 s to 11.6 s and total throughput drops 18.9%.
 Pinning makes sense for a few tenants with strict SLAs, as long as the other tenants can absorb a slower tail.
 
 ## Quality and routing
@@ -362,16 +270,6 @@ To see what that is worth, we evaluated the base model and all 6 real adapters l
 
 ![[images/multi-lora-routing-matrix.png]]
 *Each cell shows the score when that domain's prompts (column) go to that adapter (row). Colour is the change vs the base model.*
-
-| Routed to | Medical (ROUGE-L) | Legal (Acc) | Finance (ROUGE-L) | Text-to-SQL (Exact) | Math (GSM8K) | Support (Intent Acc) |
-|---|---:|---:|---:|---:|---:|---:|
-| Base model | 29.5 | 62.5 | 17.7 | 44.0 | 82.0 | 1.5 |
-| Medical LoRA | **42.5** | 43.0 | 25.3 | 52.0 | 48.0 | 0.5 |
-| Legal LoRA | 19.4 | **68.5** | 11.8 | 11.5 | 81.0 | 6.5 |
-| Finance LoRA | 37.4 | 49.0 | **32.8** | 39.5 | 60.5 | 1.0 |
-| Text-to-SQL LoRA | 31.3 | 53.5 | 17.4 | **62.0** | 81.5 | 0.5 |
-| Math LoRA | 35.9 | 50.0 | 19.1 | 27.0 | **78.0** | 0.0 |
-| Support LoRA | 25.6 | 20.5 | 18.4 | 27.5 | 70.5 | **96.5** |
 
 The matched adapter beats the base model on 5 of 6 domains, by +6.0 (Legal) up to +95.0 (Support intent accuracy).
 Math is the exception: 1 epoch of light SFT on 4,000 examples scored 4 points below Llama-3.1-8B-Instruct's own math tuning.
@@ -411,7 +309,7 @@ Slower decode means each request holds its adapter slot longer, so the same 8-sl
    Use SGLang `csgmv` when batches often mix many adapters or ranks.
    Use vLLM when most requests skip adapters or each server handles only a few.
 2. **Send each adapter's traffic to the same servers.**
-   Each server then juggles fewer adapters, so requests wait less for a GPU slot: 10 adapters per server kept about 14 req/s on time, 100 kept about 4.
+   Each server then juggles fewer adapters, so requests wait less for a GPU slot: 10 adapters per server kept about 13 req/s on time, 100 kept about 4.
 3. **Keep adapters in RAM, not on disk.**
    100 adapters fit in about 8 GB of RAM, and loading one from RAM takes about 15 ms instead of 300+ ms from disk.
 
