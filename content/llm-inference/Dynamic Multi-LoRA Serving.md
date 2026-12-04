@@ -93,25 +93,19 @@ There are 2 takeaways here:
 
 ## Mixing many adapters in a batch
 
-To isolate the batching cost from swapping cost, we pre-allocated 64 GPU slots so every adapter stayed on the GPU, held concurrency at 64, and spread requests uniformly over `k = 1` to `64` distinct `r=16 all-linear` adapters.
+We kept 64 requests in flight and spread them evenly across 1 to 64 different `r=16` adapters.
 
 ![[images/multi-lora-hetero-batching.png]]
-*Speed as more different adapters share the same batch. Every adapter is already on the GPU, so no loading time is included.*
+*All adapters are already on the GPU, so this shows batching cost only.*
 
-**Naive PEFT** falls off roughly as $1/k$.
-Each adapter group gets its own forward pass, so with `k` groups the GPU streams all 16 GB of base weights `k` times per decode step while each sub-batch shrinks to `64 / k` requests.
-Decode is already [[Prefill and Decode#Decode|memory-bandwidth-bound]], so reading the weights `k` times costs close to `k` times as much.
-At `k=64` it is 90.6× slower than SGLang `csgmv`.
+**Naive PEFT** runs the whole model once per adapter.
+With 64 adapters it reads the 16 GB of base weights 64 times per step, and since [[Prefill and Decode#Decode|decode is memory-bound]], speed drops almost in proportion.
 
-**SGLang** barely moves.
-`csgmv` keeps the same chunked segmented layout no matter how many adapters are in the batch and stays within 1.8% of its single-adapter speed.
+**SGLang** stays flat, because its kernel handles every adapter in 1 pass however many there are.
 
-**vLLM** declines steadily, losing 34% by `k=64`, where SGLang `csgmv` is 68.7% faster.
-(vLLM starts lower here than in the single-adapter section, `2,798` vs `3,589 tok/s`, because this run reserves 64 slots, and vLLM gets slower as the slot count grows.)
-
-Profiling vLLM at 16 adapters shows its LoRA kernels already take 42.1% of GPU time, almost as much as all base matmuls combined (47.5%).
-The expand kernel ($(xA)B$) takes 2.5× longer than the shrink kernel ($xA$) because it reads the wider `B` matrices and accumulates into the full hidden and MLP activations.
-By `k=64` the active adapters add up to `5.4 GB`, far more than fits in the GPU's on-chip cache, and each adapter averages 1 token per decode step, so each kernel block does very little useful work per byte it loads.
+**vLLM** slows down steadily and loses 34% at 64 adapters.
+Profiling at 16 adapters shows its LoRA kernels already take 42% of GPU time, nearly as much as the base model itself.
+Each adapter only gets about 1 token per step, so the kernels spend most of their time loading adapter weights for very little work.
 
 ## Mixed ranks in a batch
 
@@ -119,7 +113,7 @@ Real adapter catalogs mix ranks, so we tested whether a single `r=64` adapter sl
 We set `max_lora_rank = 64` with 32 slots and concurrency 64, then compared 4 pools of 32 adapters each.
 
 ![[images/multi-lora-mixed-rank.png]]
-*Throughput for 4 rank pools on a server configured with `max_lora_rank = 64`.*
+*vLLM stays flat because it runs every adapter at rank 64.*
 
 vLLM runs every pool at about `1,390 tok/s`.
 Once `max_lora_rank` is 64, vLLM pads every adapter's GPU buffer and kernel tile to rank 64, so `r=8` adapters cost exactly as much as `r=64` ones.
@@ -135,7 +129,7 @@ Reserving more GPU adapter slots means fewer swaps, but every slot takes GPU mem
 We swept 1 to 64 slots at max rank 16 and 64 with a long-context workload (`2,048` input, `256` output, concurrency `128`), which needs about 295K KV tokens in flight.
 
 ![[images/multi-lora-slots-vs-kv.png]]
-*Left: KV cache capacity left after reserving adapter slots. Right: throughput on the long-context workload. Dotted lines are max rank 64.*
+*Solid lines are rank 16 slots, dotted lines rank 64.*
 
 On Llama-3.1-8B in bf16, the KV cache costs 128 KB per token, and 1 `r=64 all-linear` slot costs about 336 MB, which is the same memory as roughly 2,600 tokens of KV.
 Reserving 64 of those slots takes 21-23 GB and cuts KV capacity by 36-43%.
@@ -164,7 +158,7 @@ flowchart LR
 We timed each hop over 20 trials.
 
 ![[images/multi-lora-cold-start.png]]
-*Time per tier for an 84 MB `r=16 all-linear` adapter. Log scale, so each gridline is 10×.*
+*Log scale, so each gridline is 10× longer.*
 
 Copying from regular (pageable) RAM is about 4× slower than from pinned RAM, because CUDA has to copy it through a pinned buffer first.
 A cold disk read is about 80× slower than the pinned copy, and the OS page cache only helps if the file was read recently.
@@ -195,7 +189,7 @@ So we sent Poisson request streams (`512` in, `128` out) at pools of `N = 10`, `
 Goodput counts requests that meet both `TTFT <= 1.0 s` and `TPOT <= 50 ms`.
 
 ![[images/multi-lora-traffic.png]]
-*SGLang `csgmv` with 100 adapters sharing 8 GPU slots. The dotted line on the left is perfect goodput; the one on the right is the 1 s TTFT SLO.*
+*Skewed traffic keeps popular adapters on the GPU, so fewer requests wait.*
 
 | Pattern | vLLM goodput | vLLM p99 TTFT | SGLang `csgmv` goodput | SGLang p99 TTFT |
 |---|---:|---:|---:|---:|
@@ -257,7 +251,7 @@ Pinning locks selected adapters into GPU slots so they are never evicted.
 We pinned the 4 most popular adapters out of 8 slots.
 
 ![[images/multi-lora-pinning.png]]
-*p99 TTFT for the 4 hottest adapters and the remaining 96, with and without pinning (SGLang `csgmv`, N=100, 8 slots, Zipf(1.0), 16 req/s).*
+*The 4 most popular adapters vs the other 96, with and without pinning.*
 
 The hot adapters never wait for a slot.
 The other 96 adapters now compete for 4 dynamic slots instead of 8, so their median wait rises from 7.1 s to 11.6 s and total throughput drops 18.9%.
@@ -269,7 +263,7 @@ All the systems numbers assume each request reaches the right adapter.
 To see what that is worth, we evaluated the base model and all 6 real adapters live through vLLM on 200 held-out examples per domain, routing every domain's prompts through every adapter.
 
 ![[images/multi-lora-routing-matrix.png]]
-*Each cell shows the score when that domain's prompts (column) go to that adapter (row). Colour is the change vs the base model.*
+*Most wrong-adapter cells score below the base model.*
 
 The matched adapter beats the base model on 5 of 6 domains, by +6.0 (Legal) up to +95.0 (Support intent accuracy).
 Math is the exception: 1 epoch of light SFT on 4,000 examples scored 4 points below Llama-3.1-8B-Instruct's own math tuning.
