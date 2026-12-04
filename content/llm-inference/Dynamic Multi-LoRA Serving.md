@@ -76,9 +76,9 @@ This section measures what LoRA costs when only 1 adapter is in play, using `512
 | SGLang base (LoRA off) | 455K tokens | 144.6 | 4,123 | 5,738 | - |
 | SGLang LoRA on, no adapter (8 slots, r=64) | 435K (-4.5%) | 133.0 | 3,694 | 5,130 | -10.6% |
 
-Enabling LoRA support costs vLLM 0.2% when requests hit the base model.
-SGLang pays 10.6%, because its LoRA wrappers change the execution graph even for batches with no adapter.
-Both lose about 5% of KV cache to the reserved adapter slots.
+*`c` = concurrency, the number of requests in flight at once.*
+
+Enabling LoRA support costs vLLM 0.2% when requests hit the base model. On the other hand, SGLang suffers 10.6%, because its LoRA wrappers change the execution graph even for batches with no adapter.
 
 ### By rank and target modules (c=64)
 
@@ -91,7 +91,7 @@ Both lose about 5% of KV cache to the reserved adapter slots.
 | SGLang `triton` | `attn-only` | 3,591 (-12.9%) | 3,571 (-13.4%) | 2,816 (-31.7%) |
 | SGLang `triton` | `all-linear` | 2,910 (-29.4%) | 2,885 (-30.0%) | 1,647 (-60.0%) |
 
-*Throughput in tok/s, with the drop vs each engine's own base model in brackets.*
+*Throughput in tok/s at `c=64` (64 requests in flight at once), with the drop vs each engine's own base model.*
 
 ### Across concurrency (`r=16 all-linear`)
 
@@ -104,26 +104,21 @@ Both lose about 5% of KV cache to the reserved adapter slots.
 | SGLang `csgmv` LoRA | 102.8 | 730 | 2,164 | 3,178 | 4,084 | 4,606 |
 | SGLang `triton` LoRA | 103.7 | 726 | 2,033 | 2,885 | 3,623 | 4,021 |
 
-There are 4 takeaways here:
+*Throughput in tok/s. `c` = concurrency, the number of requests in flight at once.*
 
-1. **`r=8` and `r=16` run at the same speed everywhere.**
-   H100 Tensor Core instructions work on tiles at least 16 wide, so rank 8 gets padded to 16 in hardware anyway.
-   Only `r=64` adds real compute.
-2. **vLLM runs `attn-only` and `all-linear` at the same speed.**
-   Both run at about `3,588 tok/s`, because vLLM wraps all 7 linear layers at startup and runs the LoRA path even when the MLP slots are empty.
-   SGLang only wraps what the adapter targets, so `attn-only` is 17-29% faster there.
-3. **SGLang `triton` loses 60% of throughput at `r=64 all-linear`.**
-   The wide MLP layers (`4096 × 14336`) leave its kernel with low GPU occupancy.
-   `csgmv` chunks the work into fixed-size tiles and gets most of that back (`2,682` vs `1,647 tok/s`).
-4. **A single `r=16` adapter costs roughly 10-30% of throughput**, depending on the engine and target modules.
-   If you only ever serve 1 adapter per replica, merge it.
+There are 2 takeaways here:
+
+1. **A single adapter costs about 10-30% of throughput.**
+   If a server only ever serves 1 adapter, merge it into the model and the cost goes away.
+2. **On vLLM, adapting fewer layers doesn't make it faster.**
+   vLLM runs the adapter path on all 7 layers either way, while SGLang gets 17-29% faster with `attn-only` adapters.
 
 ## Mixing many adapters in a batch
 
 To isolate the batching cost from swapping cost, we pre-allocated 64 GPU slots so every adapter stayed on the GPU, held concurrency at 64, and spread requests uniformly over `k = 1` to `64` distinct `r=16 all-linear` adapters.
 
 ![[images/multi-lora-hetero-batching.png]]
-*Throughput at concurrency 64 as the number of distinct adapters in the batch grows. All adapters stay resident in 64 GPU slots, so this measures kernel cost only.*
+*Speed as more different adapters share the same batch. Every adapter is already on the GPU, so no loading time is included.*
 
 | System | k=1 | k=2 | k=4 | k=8 | k=16 | k=32 | k=64 | k=1 → 64 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -163,9 +158,6 @@ To see where the time goes, we profiled vLLM at `k=16`:
 At 16 adapters, vLLM's LoRA kernels already take 42.1% of GPU time, almost as much as every base matmul combined.
 The expand kernel takes 2.5× longer than shrink because it reads the wider `B` matrices and accumulates into the full hidden and MLP activations.
 By `k=64` the active adapters add up to `5.4 GB`, far more than fits in the GPU's on-chip cache, and each adapter averages 1 token per decode step, so each kernel block does very little useful work per byte it loads.
-
-**Intuition:** the LoRA term is a tiny matmul, but in a mixed batch it turns into many tiny matmuls, each reading its own weights from GPU memory.
-How well an engine tiles that work matters more than the FLOPs.
 
 ## Mixed ranks in a batch
 
@@ -402,6 +394,8 @@ We reran the single-adapter (`c=64`) and multi-tenant (`N=100`, 8 slots, `Zipf(1
 | Qwen3-8B (bf16) | 87.4 MB | 365K tokens | 4,247 tok/s | 3,408 (-19.8%) | 2.61 req/s / 6.91 s |
 | Qwen3-14B (bf16) | 128.5 MB | 248K tokens | 2,514 tok/s | 2,137 (-15.0%) | 2.33 req/s / 16.86 s |
 | Qwen3-32B-FP8 | 268.6 MB | 137K tokens | 1,494 tok/s | 1,244 (-16.7%) | 1.22 req/s / 44.12 s |
+
+*`c` = concurrency, the number of requests in flight at once.*
 
 Qwen3-8B behaves almost exactly like Llama-3.1-8B, so the 8B results aren't specific to a single model family.
 Single-adapter overhead stays in the 15-20% range from 8B to 32B, since the base FLOPs and the LoRA projection sizes grow together.
