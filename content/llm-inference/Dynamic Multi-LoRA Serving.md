@@ -9,42 +9,33 @@ tags:
   - lora
 ---
 
-## Glossary
-
-| Term | Meaning |
-|---|---|
-| **Merged vs unmerged** | Merged inserts 1 adapter into the model, so it is fast but serves only that adapter. Unmerged keeps adapters separate, so this means 1 GPU can serve many. |
-| **Target modules** | Which layers the adapter changes. `attn-only` changes the attention layers. `all-linear` changes all layer. |
-| **Heterogeneous batching** | 1 batch where requests use different adapters. |
-| **Zipf vs uniform** | This measures how traffic spreads across adapters. Zipf sends most requests to a few popular adapters and uniform spreads them evenly. |
-
 ## Motivation
 
 Say you fine-tune 1 base model for 100 customers or tasks with LoRA.
 The naive way to serve them is 1 GPU replica per fine-tuned model, which means paying for 100 copies of the same 16 GB of base weights.
 A clever alternative is dynamic multi-LoRA serving: keep 1 copy of the base model on the GPU and apply each request's small adapter on the fly, so that 1 batch can contain requests for many different adapters.
 
-In this blog, we compare 4 setups to see how well this works in practice:
+In this blog, we compare 4 setups:
 
 1. **vLLM** with its Punica-style LoRA kernels
 2. **SGLang**, with both its `triton` and `csgmv` LoRA backends
 3. **Naive Hugging Face PEFT**, a server that groups requests by adapter and switches adapters between sub-batches
 4. **Merged single adapter**, where the adapter is folded into the base weights
 
-Most experiments runs with LLaMA 3.1 8B, Qwen3-8B, Qwen3-14B and Qwen3-32B-FP8.
+The experiments runs with LLaMA 3.1 8B, Qwen3-8B, Qwen3-14B and Qwen3-32B-FP8.
 
 ## Setup
 
-All timing runs use a single idle H100 GPU (80 GB), with plenty of host RAM.
+All timing runs use a single H100 GPU (80 GB), with plenty of host RAM.
 vLLM and SGLang run with the same settings: bf16, 4,096 max context, same tokenizer, and prefix/radix caching off.
 
 We train 13 bf16 adapters over 6 domains (Medical, Legal, Finance, Text-to-SQL, Math, Customer Support) across `r = 8, 16, 64` and both target-module settings.
 
-For the scale tests (up to 1,000 adapters) we generate 1k+ synthetic adapters with random weights of the same shapes.
+For the scale tests (up to 1,000 adapters) we generate 1k+ synthetic adapters with random weights.
 
 ## Cost of a single adapter
 
-This section measures what LoRA costs when only 1 adapter is in play, using `512` input and `128` output tokens.
+This section measures what LoRA costs when only 1 adapter, using `512` input and `128` output tokens.
 
 ### Turning LoRA on with no adapter
 
@@ -251,16 +242,6 @@ The multi-tenant numbers get much worse with size.
 At 32B-FP8, goodput is 2.2× lower and p99 TTFT is 7× higher (`44.1 s` vs `6.3 s`) than at 8B.
 Slower decode means each request holds its adapter slot longer, so the same 8-slot pool turns over more slowly, which is the same slot bottleneck from the multi-tenant section.
 
-## Production recommendations
-
-1. **Pick the engine by how many adapters you mix.**
-   Use SGLang `csgmv` when batches often mix many adapters or ranks.
-   Use vLLM when most requests skip adapters or each server handles only a few.
-2. **Send each adapter's traffic to the same servers.**
-   Each server then juggles fewer adapters, so requests wait less for a GPU slot: 10 adapters per server keep about 13 req/s on time, 100 keep about 4.
-3. **Keep adapters in RAM, not on disk.**
-   100 adapters fit in about 8 GB of RAM, and loading one from RAM takes about 15 ms instead of 300+ ms from disk.
-
 ## Key takeaways
 
 1. **A single GPU can serve many fine-tuned versions of a model at once.**
@@ -271,6 +252,16 @@ Slower decode means each request holds its adapter slot longer, so the same 8-sl
    When a few adapters get most of the traffic, about 7× more requests finish on time.
 3. **Sending a request to the wrong adapter is often worse than using none.**
    Text-to-SQL accuracy drops from 62% with the right adapter to 11.5% with the Legal adapter, well below the 44% the base model scores on its own.
+4. SGLang `csgmv` is better when batches often mix many adapters or ranks. vLLM shines when most requests use no adapter, or when each server only serves a few adapters.
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| **Merged vs unmerged** | Merged inserts 1 adapter into the model. Unmerged keeps adapters separate, so this means 1 GPU can serve many. |
+| **Target modules** | Which layers the adapter changes. `attn-only` changes the attention layers. `all-linear` changes all layer. |
+| **Heterogeneous batching** | 1 batch where requests use different adapters. |
+| **Zipf vs uniform** | This measures how traffic spreads across adapters. Zipf sends most requests to a few popular adapters and uniform spreads them evenly. |
 
 ## References
 
