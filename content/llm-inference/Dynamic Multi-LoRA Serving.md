@@ -13,10 +13,10 @@ tags:
 
 | Term | Meaning |
 |---|---|
-| **Target modules** | Which linear layers get an adapter. `attn-only` covers the 4 attention projections (`q, k, v, o`). `all-linear` covers all 7 (attention plus the MLP's `gate, up, down`). |
-| **Merged vs unmerged** | Merged folds the adapter into the base weights ahead of time, so there is no extra compute, but the GPU can only serve that 1 adapter. Unmerged leaves the base weights untouched, so 1 GPU can serve many adapters at once. |
-| **Heterogeneous batching** | Running 1 GPU batch where each request uses a different adapter. Engines use segmented kernels (Punica in vLLM, `triton` and `csgmv` in SGLang) to compute every adapter in 1 launch. |
-| **Zipf / uniform / round-robin** | How traffic spreads across adapters. Zipf is skewed, so a few popular adapters get most requests (a higher $\alpha$ means more skew). Uniform picks every adapter equally often. Round-robin cycles through all adapters in order, the worst case for any cache. |
+| **Merged vs unmerged** | Merged inserts 1 adapter into the model, so it is fast but serves only that adapter. Unmerged keeps adapters separate, so this means 1 GPU can serve many. |
+| **Target modules** | Which layers the adapter changes. `attn-only` changes the attention layers. `all-linear` changes all layer. |
+| **Heterogeneous batching** | 1 batch where requests use different adapters. |
+| **Zipf vs uniform** | This measures how traffic spreads across adapters. Zipf sends most requests to a few popular adapters and uniform spreads them evenly. |
 
 ## Motivation
 
