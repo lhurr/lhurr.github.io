@@ -7,3 +7,161 @@
 :root[saved-theme="dark"] code.mermaid img {
   filter: invert(1) brightness(1.2);
 }
+
+// Inline SVG diagrams in notes: <figure class="dg"><svg>...</svg><figcaption>...</figcaption></figure>.
+// Every colour comes from a theme variable, so diagrams follow light and dark mode.
+:root {
+  --dg-bad: #b0544c;
+}
+:root[saved-theme="dark"] {
+  --dg-bad: #d98a83;
+}
+
+figure.dg {
+  margin: 2rem 0;
+
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  figcaption {
+    margin-top: 0.75rem;
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--gray);
+  }
+
+  text {
+    font-family: var(--bodyFont);
+    font-size: 13px;
+    fill: var(--dark);
+  }
+  .t-h {
+    font-family: var(--headerFont);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .t-s {
+    font-size: 11.5px;
+    fill: var(--darkgray);
+  }
+  .t-m {
+    font-family: var(--codeFont);
+    font-size: 10.5px;
+    fill: var(--darkgray);
+  }
+  .t-cap {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    fill: var(--gray);
+  }
+  .t-bad {
+    font-size: 10px;
+    font-weight: 600;
+    fill: var(--dg-bad);
+  }
+
+  .box {
+    fill: var(--light);
+    stroke: var(--lightgray);
+    stroke-width: 1.2;
+  }
+  .box-key {
+    fill: var(--light);
+    stroke: var(--secondary);
+    stroke-width: 1.5;
+  }
+  .box-mem {
+    fill: color-mix(in srgb, var(--tertiary) 12%, var(--light));
+    stroke: var(--tertiary);
+    stroke-width: 1.5;
+  }
+  .box-ghost {
+    fill: none;
+    stroke: var(--gray);
+    stroke-width: 1.2;
+    stroke-dasharray: 4 4;
+  }
+  .chip {
+    fill: var(--light);
+    stroke: var(--tertiary);
+    stroke-width: 1;
+  }
+  .tag {
+    fill: color-mix(in srgb, var(--dg-bad) 10%, var(--light));
+    stroke: var(--dg-bad);
+    stroke-width: 1;
+  }
+  .zone {
+    fill: var(--highlight);
+  }
+  .rule {
+    stroke: var(--lightgray);
+    stroke-width: 1.2;
+    fill: none;
+  }
+  .rule-dash {
+    stroke: var(--gray);
+    stroke-width: 1;
+    stroke-dasharray: 3 5;
+    fill: none;
+  }
+
+  .line {
+    stroke: var(--gray);
+    stroke-width: 1.4;
+    fill: none;
+  }
+  .line-key {
+    stroke: var(--secondary);
+    stroke-width: 1.6;
+    fill: none;
+  }
+  .line-mem {
+    stroke: var(--tertiary);
+    stroke-width: 1.6;
+    stroke-dasharray: 5 4;
+    fill: none;
+  }
+  .head {
+    fill: var(--gray);
+  }
+  .head-key {
+    fill: var(--secondary);
+  }
+  .head-mem {
+    fill: var(--tertiary);
+  }
+  .icon {
+    fill: none;
+    stroke: var(--secondary);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .line-alt {
+    stroke: var(--tertiary);
+    stroke-width: 1.6;
+    fill: none;
+  }
+
+  // Chart bars, separated by a hairline in the page colour.
+  .bar-a,
+  .bar-b,
+  .bar-c {
+    stroke: var(--light);
+    stroke-width: 1;
+  }
+  .bar-a {
+    fill: var(--secondary);
+  }
+  .bar-b {
+    fill: var(--tertiary);
+  }
+  .bar-c {
+    fill: color-mix(in srgb, var(--secondary) 45%, var(--light));
+  }
+}
