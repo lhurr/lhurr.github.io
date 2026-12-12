@@ -90,7 +90,7 @@ I designed and optimized **Small Language Models** for **query rewriting** and *
 4. **Listwise selection**: select the single POI that best matches the original query (e.g. *Los Angeles International Airport*)
 
 
-#### Innovative techniques
+#### Optimisation techniques
 
 <figure class="dg">
 <svg viewBox="0 0 720 278" role="img" aria-label="Three techniques. One, augmentation: the candidate list is shuffled so the labelled POI moves to a new position, which removes position bias. Two, output format: instead of printing the full POI name, the model prints its index in the list, so the decode is one token. Three, one model: fuzzy, landmark and exact search plus rewrite and selection are handled by a single SLM, replacing four models.">
@@ -235,9 +235,24 @@ The models were trained using an **8x GPU cluster** using **ZeRO optimization**.
 This helped free up GPU memory for larger per device batch sizes and longer sequences, which shortened each distillation and GRPO iteration. To further squeeze performance and memory, I applied **bf16 mixed precision**, which roughly halves activation memory and runs matmuls on the GPU's tensor cores, while keeping fp32's dynamic range so no loss scaling was needed.
 
 
-As we did not have a set of 'golden' labels, I proposed and implemented a LLM as a judge with enriched RAG approach to evaluate the performance of the models.
+#### Evaluation
 
-Eventually, after many rounds of optimization and performance measurements, the final model achieved **~94% precision/recall**.
+As we did not have a set of 'golden' labels, I designed and implemented an **LLM as a judge** approach to evaluate the models.
+The judge scores each prediction against a **rubric**, and I grounded it with **Google** results so the factual checks (does this POI actually exist, is it the one the query is asking for) run against real place data rather than whatever the judge happens to know.
+A query can also point to several POI entries for the same physical place, so when the judge says no match I fall back to the **haversine distance** between the predicted POI and the expected one, and count it as a match when they sit within the threshold.
+
+```mermaid
+flowchart LR
+    P["Model prediction"] --> J["LLM as a judge"]
+    R["Rubric"] --> J
+    G["Google place data"] --> J
+    J -->|match| M["Match"]
+    J -->|no match| H["Haversine distance measurement"]
+    H -->|within threshold| M
+    H -->|too far| X["No match"]
+```
+
+Eventually, after many rounds of optimization and performance measurements, the final model achieved an overall average **==~94% precision/recall==** across landmark/exact/fuzzy searches.
 
 
 ### Trade-offs and what didn't work
@@ -259,8 +274,7 @@ Eventually, after many rounds of optimization and performance measurements, the 
   <g class="icon-bad" transform="translate(86 163)"><path d="M0,-9 L0,2"/><path d="M-5,-3 L0,2 L5,-3"/><path d="M-8,7 L8,7"/></g>
   <text class="t-h" x="116" y="169">QLoRA</text>
   <text class="t-s" x="180" y="212" text-anchor="middle">quality vs full fine tuning</text>
-  <path class="head-bad" transform="translate(140 234)" d="M0,7 L7,-2 L-7,-2 Z"/>
-  <text class="t-num-bad" x="152" y="240">4-5%</text>
+  <text class="t-num-bad" x="180" y="240" text-anchor="middle"><tspan style="font-size:13px">▼</tspan> 4-5%</text>
   <text class="t-cap" x="394" y="26">02 · MODEL SIZE</text>
   <text class="t-h" x="394" y="50">Scaling to 13B</text>
   <rect class="box-key" x="445" y="103" width="50" height="36" rx="8"/>
@@ -271,11 +285,9 @@ Eventually, after many rounds of optimization and performance measurements, the 
   <text class="t-h" x="589" y="128" text-anchor="middle">13B</text>
   <text class="t-s" x="589" y="180" text-anchor="middle">26 GB</text>
   <text class="t-s" x="545" y="206" text-anchor="middle">bf16 weights to serve</text>
-  <path class="head-key" transform="translate(452 240)" d="M0,-7 L7,2 L-7,2 Z"/>
-  <text class="t-num" x="464" y="246">~2.5%</text>
+  <text class="t-num" x="489" y="246" text-anchor="middle"><tspan style="font-size:13px">▲</tspan> ~2.5%</text>
   <text class="t-s" x="489" y="266" text-anchor="middle">quality</text>
-  <path class="head-bad" transform="translate(584 240)" d="M0,-7 L7,2 L-7,2 Z"/>
-  <text class="t-num-bad" x="596" y="246">13×</text>
+  <text class="t-num-bad" x="615" y="246" text-anchor="middle"><tspan style="font-size:13px">▲</tspan> 13×</text>
   <text class="t-s" x="615" y="266" text-anchor="middle">GPU memory</text>
 </svg>
 </figure>
@@ -411,6 +423,28 @@ At query time, anchor search runs **online**, which meant every millisecond matt
   <text class="t-s" x="636" y="232">listwise</text>
   <path class="line-alt" d="M82,288 L630,288"/>
   <text class="t-s" x="636" y="292">pointwise</text>
+</svg>
+</figure>
+
+**Core business metrics improved:**
+
+<figure class="dg">
+<svg viewBox="0 0 720 140" role="img" aria-label="Core business metrics. Point of interest impressions and clicks up about 3 percent. Point of interest click through rate up about 0.9 percent. Point of interest search transaction orders up about 1.1 percent. AI vertical cards coverage up about 5 percent.">
+  <path class="rule" d="M180,18 L180,122"/>
+  <path class="rule" d="M360,18 L360,122"/>
+  <path class="rule" d="M540,18 L540,122"/>
+  <text class="t-num" x="90" y="60" text-anchor="middle"><tspan style="font-size:13px">▲</tspan> ~3%</text>
+  <text class="t-s" x="90" y="90" text-anchor="middle">POI impressions</text>
+  <text class="t-s" x="90" y="108" text-anchor="middle">and clicks</text>
+  <text class="t-num" x="270" y="60" text-anchor="middle"><tspan style="font-size:13px">▲</tspan> ~0.9%</text>
+  <text class="t-s" x="270" y="90" text-anchor="middle">POI click</text>
+  <text class="t-s" x="270" y="108" text-anchor="middle">through rate</text>
+  <text class="t-num" x="450" y="60" text-anchor="middle"><tspan style="font-size:13px">▲</tspan> ~1.1%</text>
+  <text class="t-s" x="450" y="90" text-anchor="middle">POI search transaction</text>
+  <text class="t-s" x="450" y="108" text-anchor="middle">orders</text>
+  <text class="t-num" x="630" y="60" text-anchor="middle"><tspan style="font-size:13px">▲</tspan> ~5%</text>
+  <text class="t-s" x="630" y="90" text-anchor="middle">AI vertical cards</text>
+  <text class="t-s" x="630" y="108" text-anchor="middle">coverage</text>
 </svg>
 </figure>
 
