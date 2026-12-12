@@ -89,6 +89,61 @@ I designed and optimized **Small Language Models** for **query rewriting** and *
 3. **Low latency recall module**: retrieve candidate POIs and their metadata using location-based and vertical recall, with three sources as input: the original query, the rewritten query and the NER entity
 4. **Listwise selection**: select the single POI that best matches the original query (e.g. *Los Angeles International Airport*)
 
+
+#### Innovative techniques
+
+<figure class="dg">
+<svg viewBox="0 0 720 278" role="img" aria-label="Three techniques. One, augmentation: the candidate list is shuffled so the labelled POI moves to a new position, which removes position bias. Two, output format: instead of printing the full POI name, the model prints its index in the list, so the decode is one token. Three, one model: fuzzy, landmark and exact search plus rewrite and selection are handled by a single SLM, replacing four models.">
+  <defs>
+    <marker id="t9-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="t9-k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-key" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <path class="rule" d="M242,16 L242,258"/>
+  <path class="rule" d="M482,16 L482,258"/>
+  <text class="t-cap" x="14" y="26">01 · AUGMENTATION</text>
+  <text class="t-h" x="14" y="50">Shuffle the candidates</text>
+  <rect class="chip" x="40" y="68" width="160" height="20" rx="5"/>
+  <text class="t-m" x="52" y="82">A</text>
+  <rect class="box-key" x="40" y="92" width="160" height="20" rx="5"/>
+  <text class="t-m" x="52" y="106">B</text>
+  <rect class="chip" x="40" y="116" width="160" height="20" rx="5"/>
+  <text class="t-m" x="52" y="130">C</text>
+  <path class="line" d="M120,142 L120,164" marker-end="url(#t9-a)"/>
+  <rect class="chip" x="40" y="170" width="160" height="20" rx="5"/>
+  <text class="t-m" x="52" y="184">C</text>
+  <rect class="chip" x="40" y="194" width="160" height="20" rx="5"/>
+  <text class="t-m" x="52" y="208">A</text>
+  <rect class="box-key" x="40" y="218" width="160" height="20" rx="5"/>
+  <text class="t-m" x="52" y="232">B</text>
+  <text class="t-s" x="120" y="256" text-anchor="middle">no position bias</text>
+  <text class="t-cap" x="254" y="26">02 · OUTPUT</text>
+  <text class="t-h" x="254" y="50">Predict the index</text>
+  <rect class="tag" x="266" y="92" width="196" height="24" rx="6"/>
+  <text class="t-m" x="364" y="107" text-anchor="middle">Los Angeles Intl Airport</text>
+  <path class="strike" d="M276,104 L452,104"/>
+  <path class="line" d="M364,124 L364,148" marker-end="url(#t9-a)"/>
+  <rect class="box-key" x="324" y="154" width="80" height="48" rx="10"/>
+  <text class="t-h" x="364" y="186" text-anchor="middle" style="font-size:26px">2</text>
+  <text class="t-s" x="364" y="256" text-anchor="middle">1 token, always a real candidate</text>
+  <text class="t-cap" x="494" y="26">03 · ONE MODEL</text>
+  <text class="t-h" x="494" y="50">Unify the tasks</text>
+  <rect class="chip" x="494" y="68" width="66" height="20" rx="5"/>
+  <text class="t-m" x="527" y="82" text-anchor="middle">fuzzy</text>
+  <rect class="chip" x="566" y="68" width="78" height="20" rx="5"/>
+  <text class="t-m" x="605" y="82" text-anchor="middle">landmark</text>
+  <rect class="chip" x="650" y="68" width="56" height="20" rx="5"/>
+  <text class="t-m" x="678" y="82" text-anchor="middle">exact</text>
+  <rect class="chip" x="520" y="96" width="78" height="20" rx="5"/>
+  <text class="t-m" x="559" y="110" text-anchor="middle">rewrite</text>
+  <rect class="chip" x="606" y="96" width="78" height="20" rx="5"/>
+  <text class="t-m" x="645" y="110" text-anchor="middle">selection</text>
+  <path class="line-key" d="M600,124 L600,150" marker-end="url(#t9-k)"/>
+  <rect class="box-key" x="534" y="156" width="132" height="46" rx="10"/>
+  <text class="t-h" x="600" y="184" text-anchor="middle">1 unified SLM</text>
+  <text class="t-s" x="600" y="256" text-anchor="middle">4 models → 1</text>
+</svg>
+</figure>
+
 To enable resource-efficient serving, I first gathered millions of search logs and labelled them using a data pipeline based on a larger LLM. Since annotation was I/O-bound, I parallelized it with **multithreading** to keep many requests in flight at once. 
 
 As we needed a resource-efficient and lightweight model (in terms of latency and size), I decided to apply **model distillation** with Supervised Fine Tuning (SFT) along with **GRPO** post-training to optimize the small language model.
@@ -136,7 +191,7 @@ For GRPO, I designed the reward function to grade the quality of each JSON respo
 </svg>
 </figure>
 
-The 1B-parameter models were trained using an **8x NVIDIA GPU cluster** (!) using **ZeRO optimization**. This meant instead of duplicating the optimizer states, gradients and parameters on every GPU, ZeRO (Zero Redundancy Optimizer) partitions them across the 8 GPUs:
+The 1B-parameter models were trained using an **8x GPU cluster** using **ZeRO optimization**. This meant instead of duplicating the optimizer states, gradients and parameters on every GPU, ZeRO (Zero Redundancy Optimizer) partitions them across the 8 GPUs:
 
 <figure class="dg">
 <svg viewBox="0 0 720 246" role="img" aria-label="Per-GPU memory for the 1B model states on 8 GPUs. Without ZeRO each GPU holds 16 GB. Stage 1 shards optimizer states, 5.5 GB. Stage 2 also shards gradients, 3.75 GB. Stage 3 also shards parameters, 2 GB.">
@@ -179,41 +234,13 @@ The 1B-parameter models were trained using an **8x NVIDIA GPU cluster** (!) usin
 
 This helped free up GPU memory for larger per device batch sizes and longer sequences, which shortened each distillation and GRPO iteration. To further squeeze performance and memory, I applied **bf16 mixed precision**, which roughly halves activation memory and runs matmuls on the GPU's tensor cores, while keeping fp32's dynamic range so no loss scaling was needed.
 
-I also brainstormed and applied novel data augmentations to compact and transform the training data, reducing deployment resource requirements and simplifying the inference scenario for the model. Initially, this required 4 models (2 for fuzzy/exact queries, 1 for rewrite, 1 for listwise selection) for this complex task, I managed to reframe and review the problem in an unorthodox way, and eventually I produced a unified single model after repeated improvement iterations.
-
-<figure class="dg">
-<svg viewBox="0 0 720 196" role="img" aria-label="Four separate models, for exact queries, fuzzy queries, query rewriting and listwise selection, were merged by reframing the task and augmenting the data into one unified SLM.">
-  <defs>
-    <marker id="t4-k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-key" d="M0,0 L10,5 L0,10 z"/></marker>
-  </defs>
-  <rect class="box" x="20" y="18" width="220" height="32" rx="8"/>
-  <text x="36" y="39">Exact-query POI model</text>
-  <rect class="box" x="20" y="60" width="220" height="32" rx="8"/>
-  <text x="36" y="81">Fuzzy-query POI model</text>
-  <rect class="box" x="20" y="102" width="220" height="32" rx="8"/>
-  <text x="36" y="123">Query rewrite model</text>
-  <rect class="box" x="20" y="144" width="220" height="32" rx="8"/>
-  <text x="36" y="165">Listwise selection model</text>
-  <path class="line" d="M240,34 C280,34 270,97 300,97"/>
-  <path class="line" d="M240,76 C270,76 275,97 300,97"/>
-  <path class="line" d="M240,118 C270,118 275,97 300,97"/>
-  <path class="line" d="M240,160 C280,160 270,97 300,97"/>
-  <path class="line-key" d="M300,97 L430,97" marker-end="url(#t4-k)"/>
-  <text class="t-s" x="365" y="87" text-anchor="middle">reframe + augment</text>
-  <rect class="box-key" x="434" y="50" width="266" height="94" rx="10"/>
-  <text class="t-h" x="452" y="80">One unified SLM</text>
-  <text class="t-s" x="452" y="102">rewrite + matching, exact + fuzzy</text>
-  <text class="t-s" x="452" y="118">in a single model: one deployment</text>
-  <text class="t-s" x="452" y="134">and fewer GPU resources to serve</text>
-</svg>
-<figcaption>Four task-specific models became one after repeated rounds of reframing the task and augmenting the data.</figcaption>
-</figure>
 
 To further squeeze performance and efficiency, I experimented with parameter efficient fine tuning techniques such as **LoRA** and **QLoRA**. Afterwards, I evaluated each checkpoint with **vLLM**, whose PagedAttention and continuous batching made batch scoring on the golden set fast enough to compare many runs. 
 
 As we did not have a set of 'golden' labels, I proposed and implemented a LLM as a judge with enriched RAG approach to evaluate the performance of the models.
 
 Eventually, after many rounds of optimization and performance measurements, the final model achieved **~94% precision/recall**.
+
 
 ### Nearline Cache Serving
 
@@ -265,55 +292,7 @@ The location signals I worked on are served across 3 layers, offline, nearline a
 
 I deployed a **Kafka & Flink** nearline cache architecture to continuously ingest queries and update its location signals, serving them to the main search engine in low latency. After integrating the core functionality, I added an observability layer to monitor its metrics (throughput, cache hit rate, latency, etc).
 
-As a result of this nearline solution, we observed a significant increase in coverage across location signals. Consequently, this had resulted in an improvement of conversion rate by **1.1%**, while also serving thousands of queries per second (QPS).
-
-### Data Engineering ETL Expansion
-
-We had an existing ETL pipeline, using **Spark** and **Hive** for data processing alongside separate internal RPC services. It lacked sufficient query intent coverage across many regions. This limited how well downstream retrieval and ranking could serve local queries. To fix this, I enhanced it with **posterior signals** (后验数据) aggregated from user click behaviour in historical search sessions.
-
-I proposed an idea which was to estimate whether a query has **exact** or **fuzzy** intent by looking at how concentrated its clicks are:
-
-- **Exact intent**: clicks are isolated and concentrated on a single POI (e.g. users searching *"McDonald's Orchard"* almost always click the same specific outlet). The query maps very clearly to one specific target.
-- **Fuzzy intent**: clicks are spread across many POIs (e.g. *"good coffee near me"* lands on different cafes each time). The query expresses a category or preference rather than a specific destination.
-
-<figure class="dg">
-<svg viewBox="0 0 720 240" role="img" aria-label="Illustrative click distributions. For McDonald's Orchard, 86 percent of clicks go to the top POI, so the query has exact intent. For good coffee near me, the top POI gets only 17 percent and clicks spread over many cafes, so the query has fuzzy intent.">
-  <text class="t-h" x="20" y="24">“McDonald's Orchard”</text>
-  <text class="t-s" x="20" y="42">clicks pile onto one outlet</text>
-  <rect class="bar-a" x="30" y="68.2" width="30" height="111.8" rx="2"/>
-  <rect class="bar-a" x="68" y="173.5" width="30" height="6.5" rx="1"/>
-  <rect class="bar-a" x="106" y="176.1" width="30" height="3.9" rx="1"/>
-  <rect class="bar-a" x="144" y="177.4" width="30" height="2.6" rx="1"/>
-  <rect class="bar-a" x="182" y="178" width="30" height="2" rx="1"/>
-  <rect class="bar-a" x="220" y="178" width="30" height="2" rx="1"/>
-  <rect class="bar-a" x="258" y="178" width="30" height="2" rx="1"/>
-  <rect class="bar-a" x="296" y="178" width="30" height="2" rx="1"/>
-  <text class="t-h" x="45" y="62" text-anchor="middle">86%</text>
-  <path class="rule" d="M20,180.5 L336,180.5"/>
-  <text class="t-s" x="20" y="197">POIs, ranked by share of clicks</text>
-  <rect class="box-key" x="20" y="208" width="214" height="26" rx="6"/>
-  <text class="t-s" x="32" y="225">exact intent: weight exact matches</text>
-  <path class="rule" d="M360,10 L360,232"/>
-  <text class="t-h" x="380" y="24">“good coffee near me”</text>
-  <text class="t-s" x="380" y="42">clicks spread across many cafes</text>
-  <rect class="bar-b" x="390" y="157.9" width="30" height="22.1" rx="2"/>
-  <rect class="bar-b" x="428" y="160.5" width="30" height="19.5" rx="2"/>
-  <rect class="bar-b" x="466" y="161.8" width="30" height="18.2" rx="2"/>
-  <rect class="bar-b" x="504" y="163.1" width="30" height="16.9" rx="2"/>
-  <rect class="bar-b" x="542" y="164.4" width="30" height="15.6" rx="2"/>
-  <rect class="bar-b" x="580" y="165.7" width="30" height="14.3" rx="2"/>
-  <rect class="bar-b" x="618" y="167" width="30" height="13" rx="2"/>
-  <rect class="bar-b" x="656" y="169.6" width="30" height="10.4" rx="2"/>
-  <text class="t-h" x="405" y="151" text-anchor="middle">17%</text>
-  <path class="rule" d="M380,180.5 L696,180.5"/>
-  <text class="t-s" x="380" y="197">POIs, ranked by share of clicks</text>
-  <rect class="box-key" x="380" y="208" width="180" height="26" rx="6"/>
-  <text class="t-s" x="392" y="225">fuzzy intent: broaden recall</text>
-</svg>
-<figcaption>Illustrative click shares. How concentrated the clicks are decides whether a query is exact or fuzzy.</figcaption>
-</figure>
-
-Converting this into a rule based formula, this classification feeds downstream signals with a more precise prior on what the user actually wants, allowing retrieval and ranking to weight exact-match signals more heavily for exact queries and broaden recall for fuzzy ones. This boosted downstream signal coverage by **10+%**.
+As a result of this nearline solution, we observed a **~15%** increase in coverage across location signals. Consequently, this had resulted in an improvement of conversion rate by **1.1%**, while also serving **thousands of queries per second (QPS)**.
 
 ### Online Serving with BERT
 
@@ -393,3 +372,51 @@ At query time, anchor search runs **online**, which meant every millisecond matt
   <text class="t-s" x="636" y="292">pointwise</text>
 </svg>
 </figure>
+
+### Data Engineering ETL Expansion
+
+We had an existing ETL pipeline, using **Spark** and **Hive** for data processing alongside separate internal RPC services. It lacked sufficient query intent coverage across many regions. This limited how well downstream retrieval and ranking could serve local queries. To fix this, I enhanced it with **posterior signals** (后验数据) aggregated from user click behaviour in historical search sessions.
+
+I proposed an idea which was to estimate whether a query has **exact** or **fuzzy** intent by looking at how concentrated its clicks are:
+
+- **Exact intent**: clicks are isolated and concentrated on a single POI (e.g. users searching *"McDonald's Orchard"* almost always click the same specific outlet). The query maps very clearly to one specific target.
+- **Fuzzy intent**: clicks are spread across many POIs (e.g. *"good coffee near me"* lands on different cafes each time). The query expresses a category or preference rather than a specific destination.
+
+<figure class="dg">
+<svg viewBox="0 0 720 240" role="img" aria-label="Illustrative click distributions. For McDonald's Orchard, 86 percent of clicks go to the top POI, so the query has exact intent. For good coffee near me, the top POI gets only 17 percent and clicks spread over many cafes, so the query has fuzzy intent.">
+  <text class="t-h" x="20" y="24">“McDonald's Orchard”</text>
+  <text class="t-s" x="20" y="42">clicks pile onto one outlet</text>
+  <rect class="bar-a" x="30" y="68.2" width="30" height="111.8" rx="2"/>
+  <rect class="bar-a" x="68" y="173.5" width="30" height="6.5" rx="1"/>
+  <rect class="bar-a" x="106" y="176.1" width="30" height="3.9" rx="1"/>
+  <rect class="bar-a" x="144" y="177.4" width="30" height="2.6" rx="1"/>
+  <rect class="bar-a" x="182" y="178" width="30" height="2" rx="1"/>
+  <rect class="bar-a" x="220" y="178" width="30" height="2" rx="1"/>
+  <rect class="bar-a" x="258" y="178" width="30" height="2" rx="1"/>
+  <rect class="bar-a" x="296" y="178" width="30" height="2" rx="1"/>
+  <text class="t-h" x="45" y="62" text-anchor="middle">86%</text>
+  <path class="rule" d="M20,180.5 L336,180.5"/>
+  <text class="t-s" x="20" y="197">POIs, ranked by share of clicks</text>
+  <rect class="box-key" x="20" y="208" width="214" height="26" rx="6"/>
+  <text class="t-s" x="32" y="225">exact intent: weight exact matches</text>
+  <path class="rule" d="M360,10 L360,232"/>
+  <text class="t-h" x="380" y="24">“good coffee near me”</text>
+  <text class="t-s" x="380" y="42">clicks spread across many cafes</text>
+  <rect class="bar-b" x="390" y="157.9" width="30" height="22.1" rx="2"/>
+  <rect class="bar-b" x="428" y="160.5" width="30" height="19.5" rx="2"/>
+  <rect class="bar-b" x="466" y="161.8" width="30" height="18.2" rx="2"/>
+  <rect class="bar-b" x="504" y="163.1" width="30" height="16.9" rx="2"/>
+  <rect class="bar-b" x="542" y="164.4" width="30" height="15.6" rx="2"/>
+  <rect class="bar-b" x="580" y="165.7" width="30" height="14.3" rx="2"/>
+  <rect class="bar-b" x="618" y="167" width="30" height="13" rx="2"/>
+  <rect class="bar-b" x="656" y="169.6" width="30" height="10.4" rx="2"/>
+  <text class="t-h" x="405" y="151" text-anchor="middle">17%</text>
+  <path class="rule" d="M380,180.5 L696,180.5"/>
+  <text class="t-s" x="380" y="197">POIs, ranked by share of clicks</text>
+  <rect class="box-key" x="380" y="208" width="180" height="26" rx="6"/>
+  <text class="t-s" x="392" y="225">fuzzy intent: broaden recall</text>
+</svg>
+<figcaption>Illustrative click shares. How concentrated the clicks are decides whether a query is exact or fuzzy.</figcaption>
+</figure>
+
+Converting this into a rule based formula, this classification feeds downstream signals with a more precise prior on what the user actually wants, allowing retrieval and ranking to weight exact-match signals more heavily for exact queries and broaden recall for fuzzy ones. This boosted downstream signal coverage by **10+%**.
