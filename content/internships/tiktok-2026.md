@@ -235,12 +235,53 @@ The models were trained using an **8x GPU cluster** using **ZeRO optimization**.
 This helped free up GPU memory for larger per device batch sizes and longer sequences, which shortened each distillation and GRPO iteration. To further squeeze performance and memory, I applied **bf16 mixed precision**, which roughly halves activation memory and runs matmuls on the GPU's tensor cores, while keeping fp32's dynamic range so no loss scaling was needed.
 
 
-To further squeeze performance and efficiency, I experimented with parameter efficient fine tuning techniques such as **LoRA** and **QLoRA**. Afterwards, I evaluated each checkpoint with **vLLM**, whose PagedAttention and continuous batching made batch scoring on the golden set fast enough to compare many runs. 
-
 As we did not have a set of 'golden' labels, I proposed and implemented a LLM as a judge with enriched RAG approach to evaluate the performance of the models.
 
 Eventually, after many rounds of optimization and performance measurements, the final model achieved **~94% precision/recall**.
 
+
+### Trade-offs and what didn't work
+
+<figure class="dg">
+<svg viewBox="0 0 720 300" role="img" aria-label="Two things that did not work. One, parameter efficient fine tuning: LoRA and QLoRA checkpoints came out 4 to 5 percent worse than full fine tuning, so the final model stayed on full fine tuning. Two, model size: going from 1B to 13B parameters only bought about 2.5 percent of quality, for 13 times the GPU memory to serve, about 2 GB against 26 GB of bf16 weights.">
+  <defs>
+    <marker id="ta-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <path class="rule" d="M360,16 L360,284"/>
+  <text class="t-cap" x="14" y="26">01 · FINE TUNING</text>
+  <text class="t-h" x="14" y="50">LoRA and QLoRA</text>
+  <rect class="tag" x="56" y="84" width="248" height="46" rx="10"/>
+  <circle class="chip" cx="86" cy="107" r="17"/>
+  <g class="icon-bad" transform="translate(86 107)"><rect x="-9" y="-8" width="6" height="16" rx="1"/><rect x="1" y="-3" width="9" height="6" rx="1"/></g>
+  <text class="t-h" x="116" y="113">LoRA</text>
+  <rect class="tag" x="56" y="140" width="248" height="46" rx="10"/>
+  <circle class="chip" cx="86" cy="163" r="17"/>
+  <g class="icon-bad" transform="translate(86 163)"><path d="M0,-9 L0,2"/><path d="M-5,-3 L0,2 L5,-3"/><path d="M-8,7 L8,7"/></g>
+  <text class="t-h" x="116" y="169">QLoRA</text>
+  <text class="t-s" x="180" y="212" text-anchor="middle">quality vs full fine tuning</text>
+  <path class="head-bad" transform="translate(140 234)" d="M0,7 L7,-2 L-7,-2 Z"/>
+  <text class="t-num-bad" x="152" y="240">4-5%</text>
+  <text class="t-cap" x="394" y="26">02 · MODEL SIZE</text>
+  <text class="t-h" x="394" y="50">Scaling to 13B</text>
+  <rect class="box-key" x="445" y="103" width="50" height="36" rx="8"/>
+  <text class="t-h" x="470" y="126" text-anchor="middle">1B</text>
+  <text class="t-s" x="470" y="180" text-anchor="middle">2 GB</text>
+  <path class="line" d="M499,121 L525,121" marker-end="url(#ta-a)"/>
+  <rect class="tag" x="529" y="83" width="120" height="76" rx="10"/>
+  <text class="t-h" x="589" y="128" text-anchor="middle">13B</text>
+  <text class="t-s" x="589" y="180" text-anchor="middle">26 GB</text>
+  <text class="t-s" x="545" y="206" text-anchor="middle">bf16 weights to serve</text>
+  <path class="head-key" transform="translate(452 240)" d="M0,-7 L7,2 L-7,2 Z"/>
+  <text class="t-num" x="464" y="246">~2.5%</text>
+  <text class="t-s" x="489" y="266" text-anchor="middle">quality</text>
+  <path class="head-bad" transform="translate(584 240)" d="M0,-7 L7,2 L-7,2 Z"/>
+  <text class="t-num-bad" x="596" y="246">13×</text>
+  <text class="t-s" x="615" y="266" text-anchor="middle">GPU memory</text>
+</svg>
+</figure>
+
+- **LoRA / QLoRA**: around **4-5% worse** than full fine tuning
+- **13B**: only about **2.5%** better than a 1B model, for roughly **13× the GPU memory** to serve (about **2 GB → 26 GB** of bf16 weights), + slower decode
 
 ### Nearline Cache Serving
 

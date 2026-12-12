@@ -109,6 +109,15 @@ figure.dg {
     font-weight: 700;
     fill: var(--secondary);
   }
+  .t-num-bad {
+    font-family: var(--headerFont);
+    font-size: 19px;
+    font-weight: 700;
+    fill: var(--dg-bad);
+  }
+  .head-bad {
+    fill: var(--dg-bad);
+  }
   .t-cap-key {
     font-size: 11px;
     font-weight: 700;
@@ -162,6 +171,13 @@ figure.dg {
   .strike {
     stroke: var(--dg-bad);
     stroke-width: 1.4;
+  }
+  .icon-bad {
+    fill: none;
+    stroke: var(--dg-bad);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
   }
   .line-alt {
     stroke: var(--tertiary);
