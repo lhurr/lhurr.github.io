@@ -11,6 +11,48 @@ tags: [internship, tiktok, ml-engineering, search, nlp]
 
 I interned at TikTok Search team during 2026 spring. I primarily worked on serving and scaling location signals to the search engine for downstream retrieval and ranking. I worked with C++ and Python.
 
+### Background
+
+I worked on a **query understanding module** for **"where" based queries** in TikTok search, handling 3 types of queries.
+
+A "where" based query is one that is seeking a **local life service**: where to eat, where to stay, where to go next. What the user is after is a **==Point of Interest (POI)==**, a single physical place in the map database, such as an F&B outlet, a hotel, a mall or an airport, each with its own name, coordinates, category and metadata.
+
+
+<figure class="dg">
+<svg viewBox="0 0 720 222" role="img" aria-label="Three query types. Exact search, for example mcdonald's orchard, has one right POI. Fuzzy search, for example good coffee near me, has many valid POIs. Landmark search, for example hotels near lax, anchors on a landmark and searches nearby.">
+  <defs>
+    <marker id="bg-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <path class="rule" d="M240,14 L240,208"/>
+  <path class="rule" d="M480,14 L480,208"/>
+  <text class="t-cap" x="14" y="26">01 · EXACT</text>
+  <rect class="chip" x="24" y="40" width="192" height="26" rx="6"/>
+  <text class="t-m" x="120" y="57" text-anchor="middle">mcdonald's orchard</text>
+  <path class="line" d="M120,72 L120,94" marker-end="url(#bg-a)"/>
+  <rect class="box-key" x="48" y="102" width="144" height="20" rx="5"/>
+  <text class="t-s" x="120" y="116" text-anchor="middle">the one outlet</text>
+  <rect class="chip" x="48" y="126" width="144" height="20" rx="5"/>
+  <rect class="chip" x="48" y="150" width="144" height="20" rx="5"/>
+  <text class="t-s" x="120" y="196" text-anchor="middle">one right POI</text>
+  <text class="t-cap" x="254" y="26">02 · FUZZY</text>
+  <rect class="chip" x="264" y="40" width="192" height="26" rx="6"/>
+  <text class="t-m" x="360" y="57" text-anchor="middle">good coffee near SF</text>
+  <path class="line" d="M360,72 L360,94" marker-end="url(#bg-a)"/>
+  <rect class="box-mem" x="288" y="102" width="144" height="20" rx="5"/>
+  <rect class="box-mem" x="288" y="126" width="144" height="20" rx="5"/>
+  <rect class="box-mem" x="288" y="150" width="144" height="20" rx="5"/>
+  <text class="t-s" x="360" y="196" text-anchor="middle">many valid POIs</text>
+  <text class="t-cap" x="494" y="26">03 · LANDMARK</text>
+  <rect class="chip" x="504" y="40" width="192" height="26" rx="6"/>
+  <text class="t-m" x="600" y="57" text-anchor="middle">hotels near lax</text>
+  <path class="line" d="M600,72 L600,94" marker-end="url(#bg-a)"/>
+  <rect class="box-ghost" x="518" y="100" width="164" height="72" rx="36"/>
+  <rect class="box-key" x="564" y="124" width="72" height="24" rx="6"/>
+  <text class="t-m" x="600" y="140" text-anchor="middle">lax</text>
+  <text class="t-s" x="600" y="196" text-anchor="middle">anchor, then search nearby</text>
+</svg>
+</figure>
+
 ### Optimising Small Language Models (SLM) for local search
 
 I designed and optimized **Small Language Models** for **query rewriting** and **Point of Interest (POI) listwise selection**. Given a query with a local life service intent, the pipeline works as follows:
