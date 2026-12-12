@@ -191,10 +191,10 @@ For GRPO, I designed the reward function to grade the quality of each JSON respo
 </svg>
 </figure>
 
-The 1B-parameter models were trained using an **8x GPU cluster** using **ZeRO optimization**. This meant instead of duplicating the optimizer states, gradients and parameters on every GPU, ZeRO (Zero Redundancy Optimizer) partitions them across the 8 GPUs:
+The models were trained using an **8x GPU cluster** using **ZeRO optimization**. This meant instead of duplicating the optimizer states, gradients and parameters on every GPU, ZeRO (Zero Redundancy Optimizer) partitions them across the 8 GPUs:
 
 <figure class="dg">
-<svg viewBox="0 0 720 246" role="img" aria-label="Per-GPU memory for the 1B model states on 8 GPUs. Without ZeRO each GPU holds 16 GB. Stage 1 shards optimizer states, 5.5 GB. Stage 2 also shards gradients, 3.75 GB. Stage 3 also shards parameters, 2 GB.">
+<svg viewBox="0 0 720 246" role="img" aria-label="Per-GPU memory for the model states on 8 GPUs. Without ZeRO each GPU holds 16 GB. Stage 1 shards optimizer states, 5.5 GB. Stage 2 also shards gradients, 3.75 GB. Stage 3 also shards parameters, 2 GB.">
   <rect class="bar-a" x="150" y="13" width="12" height="12" rx="2"/>
   <text class="t-s" x="168" y="23">parameters (bf16, 2 GB)</text>
   <rect class="bar-b" x="312" y="13" width="12" height="12" rx="2"/>
