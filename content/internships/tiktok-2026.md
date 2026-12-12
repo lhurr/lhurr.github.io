@@ -132,6 +132,95 @@ I designed and optimized **Small Language Models** for **query rewriting** and *
 4. **Listwise selection**: select the single POI that best matches the original query (e.g. *Los Angeles International Airport*)
 
 
+#### Fine-tuning
+
+To enable resource-efficient serving, I first gathered millions of search logs and labelled them using a data pipeline based on a larger LLM. Since annotation was I/O-bound, I parallelized it with **multithreading** to keep many requests in flight at once. 
+
+As we needed a resource-efficient and lightweight model (in terms of latency and size), I decided to apply **model distillation** with Supervised Fine Tuning (SFT) along with **GRPO** post-training to optimize the small language model.
+
+For GRPO, I designed the reward function to grade the quality of each JSON response and its adherence to the required schema and output format, reinforcing outputs that were both accurate and reliably serializable.
+
+<figure class="dg">
+<svg viewBox="0 0 720 252" role="img" aria-label="Training loop. A teacher LLM labels millions of search logs. The SLM is distilled with SFT, then post-trained with GRPO, both on 8 GPUs with ZeRO and bf16. Checkpoints are evaluated with vLLM and an LLM judge with RAG, and the loop repeats.">
+  <defs>
+    <marker id="t2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="t2-k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-key" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="t2-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-mem" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <rect class="box" x="9" y="40" width="150" height="90" rx="10"/>
+  <text class="t-h" x="25" y="66">Label</text>
+  <text class="t-s" x="25" y="88">millions of search logs,</text>
+  <text class="t-s" x="25" y="104">labelled by a teacher LLM</text>
+  <text class="t-s" x="25" y="120">with multithreaded calls</text>
+  <path class="line" d="M163,85 L189,85" marker-end="url(#t2-a)"/>
+  <rect class="box-key" x="193" y="40" width="150" height="90" rx="10"/>
+  <text class="t-h" x="209" y="66">Distil (SFT)</text>
+  <text class="t-s" x="209" y="88">the student SLM learns</text>
+  <text class="t-s" x="209" y="104">to copy the teacher's</text>
+  <text class="t-s" x="209" y="120">labels</text>
+  <path class="line-key" d="M347,85 L373,85" marker-end="url(#t2-k)"/>
+  <rect class="box-key" x="377" y="40" width="150" height="90" rx="10"/>
+  <text class="t-h" x="393" y="66">GRPO</text>
+  <text class="t-s" x="393" y="88">reward grades answer</text>
+  <text class="t-s" x="393" y="104">quality, JSON schema</text>
+  <text class="t-s" x="393" y="120">and output format</text>
+  <path class="line" d="M531,85 L557,85" marker-end="url(#t2-a)"/>
+  <rect class="box" x="561" y="40" width="150" height="90" rx="10"/>
+  <text class="t-h" x="577" y="66">Evaluate</text>
+  <text class="t-s" x="577" y="88">vLLM batch scoring,</text>
+  <text class="t-s" x="577" y="104">graded by an LLM judge</text>
+  <text class="t-s" x="577" y="120">with RAG context</text>
+  <rect class="zone" x="193" y="146" width="334" height="26" rx="6"/>
+  <text class="t-cap" x="360" y="163" text-anchor="middle">8 GPUs · ZeRO · BF16</text>
+  <path class="line-mem" d="M596,132 L596,200 C596,210 590,214 580,214 L100,214 C90,214 84,210 84,200 L84,136" marker-end="url(#t2-m)"/>
+  <text class="t-s" x="340" y="236" text-anchor="middle">iterate: new data augmentations, LoRA / QLoRA, next checkpoint</text>
+</svg>
+</figure>
+
+The models were trained using an **8x GPU cluster** using **ZeRO optimization**. This meant instead of duplicating the optimizer states, gradients and parameters on every GPU, ZeRO (Zero Redundancy Optimizer) partitions them across the 8 GPUs:
+
+<figure class="dg">
+<svg viewBox="0 0 720 246" role="img" aria-label="Per-GPU memory for the model states on 8 GPUs. Without ZeRO each GPU holds 16 GB. Stage 1 shards optimizer states, 5.5 GB. Stage 2 also shards gradients, 3.75 GB. Stage 3 also shards parameters, 2 GB.">
+  <rect class="bar-a" x="150" y="13" width="12" height="12" rx="2"/>
+  <text class="t-s" x="168" y="23">parameters (bf16, 2 GB)</text>
+  <rect class="bar-b" x="312" y="13" width="12" height="12" rx="2"/>
+  <text class="t-s" x="330" y="23">gradients (bf16, 2 GB)</text>
+  <rect class="bar-c" x="468" y="13" width="12" height="12" rx="2"/>
+  <text class="t-s" x="486" y="23">optimizer states (fp32, 12 GB)</text>
+  <text class="t-h" x="10" y="68">No ZeRO</text>
+  <text class="t-s" x="10" y="84">all replicated</text>
+  <rect class="bar-a" x="150" y="57" width="60" height="26"/>
+  <rect class="bar-b" x="210" y="57" width="60" height="26"/>
+  <rect class="bar-c" x="270" y="57" width="360" height="26"/>
+  <text class="t-h" x="642" y="75">16 GB</text>
+  <text class="t-h" x="10" y="118">Stage 1</text>
+  <text class="t-s" x="10" y="134">shard optimizer</text>
+  <rect class="bar-a" x="150" y="107" width="60" height="26"/>
+  <rect class="bar-b" x="210" y="107" width="60" height="26"/>
+  <rect class="bar-c" x="270" y="107" width="45" height="26"/>
+  <rect class="box-ghost" x="315" y="107" width="315" height="26" rx="2"/>
+  <text class="t-s" x="472" y="124" text-anchor="middle">freed: room for bigger batches and longer sequences</text>
+  <text class="t-h" x="642" y="125">5.5 GB</text>
+  <text class="t-h" x="10" y="168">Stage 2</text>
+  <text class="t-s" x="10" y="184">+ gradients</text>
+  <rect class="bar-a" x="150" y="157" width="60" height="26"/>
+  <rect class="bar-b" x="210" y="157" width="7.5" height="26"/>
+  <rect class="bar-c" x="217.5" y="157" width="45" height="26"/>
+  <rect class="box-ghost" x="262.5" y="157" width="367.5" height="26" rx="2"/>
+  <text class="t-h" x="642" y="175">3.75 GB</text>
+  <text class="t-h" x="10" y="218">Stage 3</text>
+  <text class="t-s" x="10" y="234">+ parameters</text>
+  <rect class="bar-a" x="150" y="207" width="7.5" height="26"/>
+  <rect class="bar-b" x="157.5" y="207" width="7.5" height="26"/>
+  <rect class="bar-c" x="165" y="207" width="45" height="26"/>
+  <rect class="box-ghost" x="210" y="207" width="420" height="26" rx="2"/>
+  <text class="t-h" x="642" y="225">2 GB</text>
+</svg>
+</figure>
+
+This helped free up GPU memory for larger per device batch sizes and longer sequences, which shortened each distillation and GRPO iteration. To further squeeze performance and memory, I applied **bf16 mixed precision**, which roughly halves activation memory and runs matmuls on the GPU's tensor cores, while keeping fp32's dynamic range so no loss scaling was needed.
+
+
 #### Optimisation techniques
 
 <figure class="dg">
@@ -185,96 +274,6 @@ I designed and optimized **Small Language Models** for **query rewriting** and *
   <text class="t-s" x="600" y="256" text-anchor="middle">4 models → 1</text>
 </svg>
 </figure>
-
-To enable resource-efficient serving, I first gathered millions of search logs and labelled them using a data pipeline based on a larger LLM. Since annotation was I/O-bound, I parallelized it with **multithreading** to keep many requests in flight at once. 
-
-As we needed a resource-efficient and lightweight model (in terms of latency and size), I decided to apply **model distillation** with Supervised Fine Tuning (SFT) along with **GRPO** post-training to optimize the small language model.
-
-For GRPO, I designed the reward function to grade the quality of each JSON response and its adherence to the required schema and output format, reinforcing outputs that were both accurate and reliably serializable.
-
-<figure class="dg">
-<svg viewBox="0 0 720 252" role="img" aria-label="Training loop. A teacher LLM labels millions of search logs. The SLM is distilled with SFT, then post-trained with GRPO, both on 8 GPUs with ZeRO and bf16. Checkpoints are evaluated with vLLM and an LLM judge with RAG, and the loop repeats. The final model reached about 94 percent precision and recall.">
-  <defs>
-    <marker id="t2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
-    <marker id="t2-k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-key" d="M0,0 L10,5 L0,10 z"/></marker>
-    <marker id="t2-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-mem" d="M0,0 L10,5 L0,10 z"/></marker>
-  </defs>
-  <rect class="box" x="9" y="40" width="150" height="90" rx="10"/>
-  <text class="t-h" x="25" y="66">Label</text>
-  <text class="t-s" x="25" y="88">millions of search logs,</text>
-  <text class="t-s" x="25" y="104">labelled by a teacher LLM</text>
-  <text class="t-s" x="25" y="120">with multithreaded calls</text>
-  <path class="line" d="M163,85 L189,85" marker-end="url(#t2-a)"/>
-  <rect class="box-key" x="193" y="40" width="150" height="90" rx="10"/>
-  <text class="t-h" x="209" y="66">Distil (SFT)</text>
-  <text class="t-s" x="209" y="88">the student SLM learns</text>
-  <text class="t-s" x="209" y="104">to copy the teacher's</text>
-  <text class="t-s" x="209" y="120">labels</text>
-  <path class="line-key" d="M347,85 L373,85" marker-end="url(#t2-k)"/>
-  <rect class="box-key" x="377" y="40" width="150" height="90" rx="10"/>
-  <text class="t-h" x="393" y="66">GRPO</text>
-  <text class="t-s" x="393" y="88">reward grades answer</text>
-  <text class="t-s" x="393" y="104">quality, JSON schema</text>
-  <text class="t-s" x="393" y="120">and output format</text>
-  <path class="line" d="M531,85 L557,85" marker-end="url(#t2-a)"/>
-  <rect class="box" x="561" y="40" width="150" height="90" rx="10"/>
-  <text class="t-h" x="577" y="66">Evaluate</text>
-  <text class="t-s" x="577" y="88">vLLM batch scoring,</text>
-  <text class="t-s" x="577" y="104">graded by an LLM judge</text>
-  <text class="t-s" x="577" y="120">with RAG context</text>
-  <rect class="zone" x="193" y="146" width="334" height="26" rx="6"/>
-  <text class="t-cap" x="360" y="163" text-anchor="middle">8 GPUs · ZeRO · BF16</text>
-  <path class="line" d="M668,132 L668,146" marker-end="url(#t2-a)"/>
-  <rect class="box-key" x="626" y="150" width="84" height="48" rx="8"/>
-  <text class="t-h" x="668" y="171" text-anchor="middle">~94%</text>
-  <text class="t-s" x="668" y="188" text-anchor="middle">precision / recall</text>
-  <path class="line-mem" d="M596,132 L596,200 C596,210 590,214 580,214 L100,214 C90,214 84,210 84,200 L84,136" marker-end="url(#t2-m)"/>
-  <text class="t-s" x="340" y="236" text-anchor="middle">iterate: new data augmentations, LoRA / QLoRA, next checkpoint</text>
-</svg>
-</figure>
-
-The models were trained using an **8x GPU cluster** using **ZeRO optimization**. This meant instead of duplicating the optimizer states, gradients and parameters on every GPU, ZeRO (Zero Redundancy Optimizer) partitions them across the 8 GPUs:
-
-<figure class="dg">
-<svg viewBox="0 0 720 246" role="img" aria-label="Per-GPU memory for the model states on 8 GPUs. Without ZeRO each GPU holds 16 GB. Stage 1 shards optimizer states, 5.5 GB. Stage 2 also shards gradients, 3.75 GB. Stage 3 also shards parameters, 2 GB.">
-  <rect class="bar-a" x="150" y="13" width="12" height="12" rx="2"/>
-  <text class="t-s" x="168" y="23">parameters (bf16, 2 GB)</text>
-  <rect class="bar-b" x="312" y="13" width="12" height="12" rx="2"/>
-  <text class="t-s" x="330" y="23">gradients (bf16, 2 GB)</text>
-  <rect class="bar-c" x="468" y="13" width="12" height="12" rx="2"/>
-  <text class="t-s" x="486" y="23">optimizer states (fp32, 12 GB)</text>
-  <text class="t-h" x="10" y="68">No ZeRO</text>
-  <text class="t-s" x="10" y="84">all replicated</text>
-  <rect class="bar-a" x="150" y="57" width="60" height="26"/>
-  <rect class="bar-b" x="210" y="57" width="60" height="26"/>
-  <rect class="bar-c" x="270" y="57" width="360" height="26"/>
-  <text class="t-h" x="642" y="75">16 GB</text>
-  <text class="t-h" x="10" y="118">Stage 1</text>
-  <text class="t-s" x="10" y="134">shard optimizer</text>
-  <rect class="bar-a" x="150" y="107" width="60" height="26"/>
-  <rect class="bar-b" x="210" y="107" width="60" height="26"/>
-  <rect class="bar-c" x="270" y="107" width="45" height="26"/>
-  <rect class="box-ghost" x="315" y="107" width="315" height="26" rx="2"/>
-  <text class="t-s" x="472" y="124" text-anchor="middle">freed: room for bigger batches and longer sequences</text>
-  <text class="t-h" x="642" y="125">5.5 GB</text>
-  <text class="t-h" x="10" y="168">Stage 2</text>
-  <text class="t-s" x="10" y="184">+ gradients</text>
-  <rect class="bar-a" x="150" y="157" width="60" height="26"/>
-  <rect class="bar-b" x="210" y="157" width="7.5" height="26"/>
-  <rect class="bar-c" x="217.5" y="157" width="45" height="26"/>
-  <rect class="box-ghost" x="262.5" y="157" width="367.5" height="26" rx="2"/>
-  <text class="t-h" x="642" y="175">3.75 GB</text>
-  <text class="t-h" x="10" y="218">Stage 3</text>
-  <text class="t-s" x="10" y="234">+ parameters</text>
-  <rect class="bar-a" x="150" y="207" width="7.5" height="26"/>
-  <rect class="bar-b" x="157.5" y="207" width="7.5" height="26"/>
-  <rect class="bar-c" x="165" y="207" width="45" height="26"/>
-  <rect class="box-ghost" x="210" y="207" width="420" height="26" rx="2"/>
-  <text class="t-h" x="642" y="225">2 GB</text>
-</svg>
-</figure>
-
-This helped free up GPU memory for larger per device batch sizes and longer sequences, which shortened each distillation and GRPO iteration. To further squeeze performance and memory, I applied **bf16 mixed precision**, which roughly halves activation memory and runs matmuls on the GPU's tensor cores, while keeping fp32's dynamic range so no loss scaling was needed.
 
 
 #### Evaluation
