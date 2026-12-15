@@ -13,7 +13,7 @@ I spent the summer working on agentic search and context retrieval in the disput
 
 ### Background
 
-A **dispute** is opened when a buyer and a seller disagree about a transaction, and someone has to decide who is right. That decision is called an **adjudication**, and by default it is a human agent reading the case. The 2 main dispute types I dealt with were **Item Not Received (INR)** and **Significantly Not As Described (SNAD)**.
+A **dispute** is opened when a buyer and a seller disagree about a transaction, and someone has to decide who is right. That decision is called an **adjudication**, and by default it is a human agent reading the case. The 2 main dispute types I worked on with were **Item Not Received (INR)** and **Significantly Not As Described (SNAD)**.
 
 <figure class="dg">
 <svg viewBox="0 0 720 150" role="img" aria-label="Two dispute types. Item not received, INR, is when the buyer says the parcel never arrived. Significantly not as described, SNAD, is when the item arrived but is not what was ordered.">
@@ -33,7 +33,7 @@ A **dispute** is opened when a buyer and a seller disagree about a transaction, 
 </svg>
 </figure>
 
-Every dispute a human has to read costs time and money, so the goal is **instant resolution**: when a new case looks like cases that have already been decided, recommend the same resolution straight away instead of queuing it for an agent.
+I worked on a solution that provides **instant resolution** for incoming dispute cases: instead of queuing a case for a human agent to read, the system recommends a decision straight away.
 
 ### Instant resolution context retrieval
 
