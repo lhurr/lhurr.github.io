@@ -489,6 +489,7 @@ At query time, anchor search runs **online**, which meant every millisecond matt
 </svg>
 </figure>
 
+<!--
 ### Data Engineering ETL Expansion
 
 We had an existing ETL pipeline, using **Spark** and **Hive** for data processing alongside separate internal RPC services. It lacked sufficient query intent coverage across many regions. This limited how well downstream retrieval and ranking could serve local queries. To fix this, I enhanced it with **posterior signals** (后验数据) aggregated from user click behaviour in historical search sessions.
@@ -536,3 +537,17 @@ I proposed an idea which was to estimate whether a query has **exact** or **fuzz
 </figure>
 
 Converting this into a rule based formula, this classification feeds downstream signals with a more precise prior on what the user actually wants, allowing retrieval and ranking to weight exact-match signals more heavily for exact queries and broaden recall for fuzzy ones. This boosted downstream signal coverage by **10+%**.
+-->
+
+## Challenges and What I Learned
+
+1. Picking up C++ very quickly to contribute to production codebases
+2. No official ground truth to measure model against
+3. Quality & latency trade-offs
+4. Ambiguous & fast paced environment
+
+## Reflections
+
+1. Iterate fast with an initial baseline to create a fast feedback loop
+2. End to end ownership
+3. Navigating ambiguity
