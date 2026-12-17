@@ -173,7 +173,7 @@ For GRPO, I designed the reward function to grade the quality of each JSON respo
   <rect class="zone" x="193" y="146" width="334" height="26" rx="6"/>
   <text class="t-cap" x="360" y="163" text-anchor="middle">8 GPUs · ZeRO · BF16</text>
   <path class="line-mem" d="M596,132 L596,200 C596,210 590,214 580,214 L100,214 C90,214 84,210 84,200 L84,136" marker-end="url(#t2-m)"/>
-  <text class="t-s" x="340" y="236" text-anchor="middle">iterate: new data augmentations, LoRA / QLoRA, next checkpoint</text>
+  <text class="t-s" x="340" y="236" text-anchor="middle">iterate: new data augmentations, Multi LoRA/QLoRA, next checkpoint</text>
 </svg>
 </figure>
 
@@ -333,7 +333,7 @@ Eventually, after many rounds of optimization and performance measurements, the 
 </svg>
 </figure>
 
-- **LoRA / QLoRA**: around **4-5% worse** than full fine tuning
+- **Multi LoRA/QLoRA**: around **4-5% worse** than full fine tuning
 - **13B**: only about **2.5%** better than a 1B model, for roughly **13× the GPU memory** to serve (about **2 GB → 26 GB** of bf16 weights), + slower decode
 
 ### Nearline Cache Serving
